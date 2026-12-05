@@ -493,7 +493,7 @@ public class GroupCommands extends PermissionsCommand {
 		}
 
 
-		List<String> permissions = group.getOwnPermissions(worldName);
+		List<String> permissions = new LinkedList<>(group.getOwnPermissions(worldName));
 
 		try {
 			int sourceIndex = this.getPosition(this.autoCompletePermission(group, args.get("permission"), worldName, "permission"), permissions);

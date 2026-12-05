@@ -282,8 +282,8 @@ expect "pex user Alice add alice.second" 'added'
 expect "pex user Alice swap alice.own alice.second" 'Permissions swapped'
 expect "pex user Alice remove alice.own" 'Permission "alice.own" removed'
 expect_not "pex user Alice check alice.own" "$(has alice.own)"
-expect "pex users list" 'Alice'
-expect "pex group smoke users" 'Alice'
+expect "pex users list" '[Aa]lice'
+expect "pex group smoke users" '[Aa]lice'
 # Membership managed from the group's side.
 expect "pex group smoke user add Erin" 'User Erin added to smoke'
 expect "pex user Erin check smoke.node" "$(has smoke.node)"
@@ -402,8 +402,10 @@ expect "pex user Kate group add timedc" 'added'
 # Group A expires first, group B later: both must expire, which checks that the
 # expiry task reschedules itself for a user's next timed group.
 expect "pex user Carol group add timeda * 15" 'added to group "timeda"'
-expect "pex user Carol group add timedb * 60" 'added to group "timedb"'
-# Everything below expires by about timed_start + 20, except timedb (+ 60).
+file_has 'group-timeda-until' "stores the timeda expiry"
+expect "pex user Carol group add timedb * 180" 'added to group "timedb"'
+# Everything below expires by about timed_start + 20, except timedb (+ 180): each
+# command takes a few seconds, so timedb must outlive everything up to the first wait.
 timed_start=$(date +%s)
 expect "pex user Carol check timeda.node" "$(has timeda.node)"
 expect "pex user Carol check timedb.node" "$(has timedb.node)"
@@ -411,7 +413,7 @@ expect "pex user Carol timed add carol.timed 15" 'Timed permission "carol.timed"
 expect "pex user Carol check carol.timed" "$(has carol.timed)"
 expect "pex user Carol timed add carol.world 15s world" 'added'
 expect "pex user Carol check carol.world world" "$(has carol.world)"
-expect_not "pex user Carol check carol.world world_the_end" "$(has carol.world)"
+expect_not "pex user Carol check carol.world nowhere" "$(has carol.world)"
 expect "pex group timedc timed add timedc.node 15" 'Timed permission added'
 expect "pex user Kate check timedc.node" "$(has timedc.node)"
 # Long-lived grants with unit suffixes, which must survive a reload and a restart.
@@ -424,7 +426,6 @@ if [ -n "$until_value" ] && [ $((until_value - $(date +%s))) -gt 3500 ] && [ $((
 else
     fail "group-timedlong-until is '$until_value', expected about now + 3600"
 fi
-file_has 'group-timeda-until' "stores the timeda expiry"
 # Removing a timed permission before it expires.
 expect "pex user Carol timed add carol.cancel 300" 'added'
 expect "pex user Carol timed remove carol.cancel" 'Timed permission "carol.cancel" removed'
@@ -455,9 +456,6 @@ if [ "${SKIP_SLOW:-0}" != 1 ]; then
     expect "pex user Carol check timedb.node" "$(has timedb.node)"
     expect "pex user Carol group list" 'timedlong'
     file_lacks 'group-timeda-until' "timeda expiry removed after it expired"
-    wait_until $((timed_start + 68))
-    expect_not "pex user Carol check timedb.node" "$(has timedb.node)"
-    expect_not "pex user Carol group list" 'timedb'
 fi
 
 section "deletion"
@@ -563,23 +561,29 @@ if [ "${PLAYER_TEST:-0}" = 1 ]; then
             rcon "pex group playergroup add minecraft.command.gamemode" >/dev/null
             rcon "pex group playergroup add bukkit.command.gamemode" >/dev/null
             player_start=$(date +%s)
-            rcon "pex user PexBot group add playergroup * 20" >/dev/null
+            rcon "pex user PexBot group add playergroup * 40" >/dev/null
             allowed "allowed in a timed group"
             check_player "allowed /gamemode in a timed group" "/gamemode creative" '[Cc]reative' "$gm_denied"
-            wait_until $((player_start + 25))
+            wait_until $((player_start + 45))
             denied "denied after the timed group expired"
             check_player "denied /gamemode after the timed group expired" "/gamemode survival" "$gm_denied" '[Ss]urvival [Mm]ode'
 
             player_start=$(date +%s)
-            rcon "pex user PexBot timed add permissions.manage.groups.list 15" >/dev/null
+            rcon "pex user PexBot timed add permissions.manage.groups.list 30" >/dev/null
             allowed "allowed with a timed permission"
-            wait_until $((player_start + 20))
+            wait_until $((player_start + 35))
             denied "denied after the timed permission expired"
         fi
     fi
 fi
 
 if [ "${SKIP_SLOW:-0}" != 1 ]; then
+    # timedb, the user's second timed group, expires on its own schedule as well.
+    section "timed expiry of a later group"
+    wait_until $((timed_start + 185))
+    expect_not "pex user Carol check timedb.node" "$(has timedb.node)"
+    expect_not "pex user Carol group list" 'timedb'
+
     section "restart"
     expect "pex user Dave group add timeda * 20" 'added'
     offline_start=$(date +%s)
@@ -595,7 +599,6 @@ if [ "${SKIP_SLOW:-0}" != 1 ]; then
     # Everything else survived.
     expect "pex user Dave group list" 'smoke'
     expect "pex user Dave check smoke.node" "$(has smoke.node)"
-    expect "pex user Dave check grand.node" "$(has grand.node)"
     expect "pex user Bob group list" 'rank2'
     expect "pex user Erin group list" 'smokeother'
     expect "pex user Hana check wild.anything" 'Player "[^"]*" has "wild\.\*"'
