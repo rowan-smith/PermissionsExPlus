@@ -14,6 +14,9 @@
 #                  real in-game permission checks follow grants, revokes and expiries
 #   SKIP_SLOW=1    skip the checks that wait for timed groups/permissions to expire
 #   KEEP=1         leave the containers running afterwards, for debugging
+#   SPIGOT_CACHE   directory of Spigot jars built by BuildTools. A cached
+#                  spigot_server-<version>.jar skips BuildTools; a fresh build is saved
+#                  there once the server has started.
 #
 # examples:
 #   scripts/smoke-test.sh PAPER 1.21.11 java21 target/PermissionsEx-1.23.7.jar
@@ -44,7 +47,13 @@ trap cleanup EXIT
 case "$type" in
     PAPER) server=( -e TYPE=PAPER -e VERSION="$version" ); memory=1500M ;;
     # BuildTools runs with the server's heap; newer versions need more than 1500M.
-    SPIGOT) server=( -e TYPE=SPIGOT -e VERSION="$version" -e BUILD_FROM_SOURCE=true ); memory=2G ;;
+    SPIGOT)
+        # BuildTools' Maven reads MAVEN_ARGS (Maven 3.9+): download from Google's mirror
+        # of Maven Central, which does not answer parallel CI builds with 429s the way
+        # repo.maven.apache.org does.
+        server=( -e TYPE=SPIGOT -e VERSION="$version" -e BUILD_FROM_SOURCE=true
+                 -e MAVEN_ARGS="-s /pex-maven-settings.xml" )
+        memory=2G ;;
     *) echo "unsupported type: $type (PAPER or SPIGOT)"; exit 2 ;;
 esac
 
@@ -64,6 +73,29 @@ MSYS_NO_PATHCONV=1 docker create --name "$name" -i -v /data \
     -e MODE=survival -e DIFFICULTY=peaceful -e ALLOW_NETHER=false \
     "itzg/minecraft-server:$java" >/dev/null
 docker cp "$work/staging/." "$name:/plugins/"
+
+spigot_jar="spigot_server-$version.jar"
+spigot_cached=false
+if [ "$type" = SPIGOT ]; then
+    cat > "$work/maven-settings.xml" <<'XML'
+<settings>
+  <mirrors>
+    <mirror>
+      <id>google-maven-central</id>
+      <name>Google mirror of Maven Central</name>
+      <url>https://maven-central.storage-download.googleapis.com/maven2/</url>
+      <mirrorOf>central</mirrorOf>
+    </mirror>
+  </mirrors>
+</settings>
+XML
+    docker cp "$work/maven-settings.xml" "$name:/pex-maven-settings.xml"
+    if [ -n "${SPIGOT_CACHE:-}" ] && [ -f "$SPIGOT_CACHE/$spigot_jar" ]; then
+        echo "Using cached $spigot_jar; skipping BuildTools"
+        docker cp "$SPIGOT_CACHE/$spigot_jar" "$name:/data/$spigot_jar"
+        spigot_cached=true
+    fi
+fi
 
 # Under pipefail, `log | grep -q` fails when grep stops reading early (SIGPIPE), so
 # greps over the log read all of it: `grep ... >/dev/null`.
@@ -88,25 +120,62 @@ plugin_log() {
     echo "---"
 }
 
+# Maven caches a failed download and refuses to retry it until the next day, so a
+# BuildTools restart after a 429 fails at once. Clear those markers in the stopped
+# container's volume first.
+clear_maven_failures() {
+    MSYS_NO_PATHCONV=1 docker run --rm --volumes-from "$name" --entrypoint sh "itzg/minecraft-server:$java" -c \
+        'find /data/.m2 \( -name "*.lastUpdated" -o -name "resolver-status.properties" \) -delete 2>/dev/null; true' \
+        >/dev/null 2>&1 || true
+}
+
 # Waits until the server has logged "Done" more than <starts> times.
+#   - BuildTools fails now and then (downloads, rate limits): up to two retries, after
+#     clearing Maven's cached failures and a randomised pause, so parallel jobs do not
+#     retry in step.
+#   - Spigot 1.14.4 has hung for good while preparing the spawn area: once the server
+#     itself is running, three minutes without a new log line restart it, once.
 wait_for_start() { # <previous Done count>
-    local restarted=false _
+    local build_retries=0 stall_restarted=false lines last_lines=-1 quiet=0 _
     for _ in $(seq 1 600); do  # first boots download or build the server: allow 20 minutes
         [ "$(log | grep -cE "$ready" || true)" -gt "$1" ] && return 0
         if [ "$(docker inspect -f '{{.State.Running}}' "$name")" != "true" ]; then
-            # BuildTools occasionally dies while downloading or compiling; a second
-            # start resumes the build.
-            if [ "$type" = SPIGOT ] && [ "$restarted" = false ]; then
-                restarted=true
-                echo "Spigot exited before starting; restarting once"
+            if [ "$type" = SPIGOT ] && [ "$build_retries" -lt 2 ]; then
+                build_retries=$((build_retries + 1))
+                echo "Spigot exited before starting; retry $build_retries of 2"
                 spigot_build_log
+                clear_maven_failures
+                sleep $((30 + RANDOM % 60))
                 docker start "$name" >/dev/null
+                last_lines=-1; quiet=0
                 continue
             fi
             log | tail -50
             [ "$type" = SPIGOT ] && spigot_build_log
             echo "FAIL: server exited during startup"
             exit 1
+        fi
+        # Stall detection only once Minecraft itself is starting: BuildTools prints its
+        # progress as dots on a single line, so its log does not grow line by line.
+        if log | grep -E 'Starting minecraft server version' >/dev/null; then
+            lines=$(log | wc -l)
+            if [ "$lines" = "$last_lines" ]; then
+                quiet=$((quiet + 2))
+            else
+                quiet=0; last_lines=$lines
+            fi
+            if [ "$quiet" -ge 180 ]; then
+                if [ "$stall_restarted" = true ]; then
+                    plugin_log
+                    echo "FAIL: server stalled during startup twice"
+                    exit 1
+                fi
+                stall_restarted=true
+                echo "Server log has not moved for 3 minutes; restarting once"
+                log | grep -av '^\[init\] \.\.\.' | tail -10
+                docker restart "$name" >/dev/null
+                last_lines=-1; quiet=0
+            fi
         fi
         sleep 2
     done
@@ -118,6 +187,16 @@ wait_for_start() { # <previous Done count>
 echo "Waiting for $type $version ($java) to start..."
 docker start "$name" >/dev/null
 wait_for_start 0
+
+# A Spigot built by BuildTools: keep it for the next run.
+if [ "$type" = SPIGOT ] && [ "$spigot_cached" = false ] && [ -n "${SPIGOT_CACHE:-}" ]; then
+    mkdir -p "$SPIGOT_CACHE"
+    if docker cp "$name:/data/$spigot_jar" "$SPIGOT_CACHE/$spigot_jar" >/dev/null 2>&1; then
+        echo "Saved $spigot_jar to the Spigot cache"
+    else
+        echo "note: could not copy $spigot_jar out for the cache"
+    fi
+fi
 
 if ! log | grep -E '\[PermissionsEx\] Enabling PermissionsEx' >/dev/null \
     || log | grep -E 'Error occurred while enabling PermissionsEx|PermissionsEx could not be enabled' >/dev/null; then

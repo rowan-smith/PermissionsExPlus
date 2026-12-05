@@ -95,8 +95,30 @@ jobs:
         with:
           name: plugin-jar
           path: jars
+      # Spigot is built from source with BuildTools, the slowest and least reliable part
+      # of a run. Each version's jar is cached; the key changes monthly so versions that
+      # still get Spigot builds (26.x) pick them up.
+      - name: Cache key
+        if: matrix.type == 'SPIGOT'
+        id: spigot-key
+        run: echo "key=spigot-${{ matrix.version }}-${{ matrix.java }}-$(date +%Y-%m)" >> "$GITHUB_OUTPUT"
+      - name: Restore Spigot
+        if: matrix.type == 'SPIGOT'
+        id: spigot-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .spigot-cache
+          key: ${{ steps.spigot-key.outputs.key }}
       - name: Run server
+        env:
+          SPIGOT_CACHE: ${{ github.workspace }}/.spigot-cache
         run: |
           jar=$(find jars -name 'PermissionsEx-*.jar' ! -name '*-shaded.jar' | head -1)
-          PLAYER_TEST="${{ matrix.player && '1' || '0' }}" \
-            bash scripts/smoke-test.sh "${{ matrix.type }}" "${{ matrix.version }}" "${{ matrix.java }}" "$jar"
+          PLAYER_TEST="${{ matrix.player && '1' || '0' }}"             bash scripts/smoke-test.sh "${{ matrix.type }}" "${{ matrix.version }}" "${{ matrix.java }}" "$jar"
+      # Saved even when a check failed: the build itself is still good.
+      - name: Save Spigot
+        if: always() && matrix.type == 'SPIGOT' && steps.spigot-cache.outputs.cache-hit != 'true' && hashFiles('.spigot-cache/*.jar') != ''
+        uses: actions/cache/save@v4
+        with:
+          path: .spigot-cache
+          key: ${{ steps.spigot-key.outputs.key }}
