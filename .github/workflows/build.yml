@@ -5,23 +5,98 @@ on:
     branches: [ main, master ]
   pull_request:
     branches: [ main, master ]
+  workflow_dispatch:
 
 jobs:
   build:
     runs-on: ubuntu-latest
-    strategy:
-      matrix:
-        include:
-          - profile: mc-1.8.8
-            java: '11'
-          - profile: mc-latest
-            java: '25'
-    name: Test (${{ matrix.profile }})
+    name: Build and unit tests
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
         with:
-          java-version: ${{ matrix.java }}
+          java-version: '11'
           distribution: 'temurin'
           cache: maven
-      - run: mvn verify -P ${{ matrix.profile }}
+      - run: mvn -B --no-transfer-progress verify
+      # The released jar; the smoke tests run this one jar on every server version.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plugin-jar
+          path: target/PermissionsEx-*.jar
+          if-no-files-found: error
+      # Every call must still exist in the newest API: the jar is built against 1.8.8, and
+      # the smoke tests only reach the code paths they exercise.
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '25'
+          distribution: 'temurin'
+          cache: maven
+      - name: Compile against the latest Spigot API
+        run: mvn -B --no-transfer-progress -Dspigot.version=26.3-R0.1-SNAPSHOT -Dmaven.compiler.release=17 clean compile
+
+  smoke:
+    # Boots real Spigot and Paper servers in Docker with the built jar and drives them
+    # over RCON (scripts/smoke-test.sh).
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The last version of each release line, and every version of the current line
+          # (26.x). When 27.x starts, keep 26.3 only.
+          #
+          # player: a headless client (mineflayer) joins and checks in-game permission
+          # checks, including a timed group expiring while it is online. mineflayer
+          # supports up to 26.1, so newer versions are console only.
+          #
+          # Paper.
+          - { type: PAPER,  version: '1.8.8',   java: java8, player: true }
+          - { type: PAPER,  version: '1.9.4',   java: java8, player: true }
+          - { type: PAPER,  version: '1.10.2',  java: java8, player: true }
+          - { type: PAPER,  version: '1.11.2',  java: java8, player: true }
+          - { type: PAPER,  version: '1.12.2',  java: java8, player: true }
+          - { type: PAPER,  version: '1.13.2',  java: java8, player: true }
+          - { type: PAPER,  version: '1.14.4',  java: java8, player: true }
+          - { type: PAPER,  version: '1.15.2',  java: java8, player: true }
+          - { type: PAPER,  version: '1.16.5',  java: java8, player: true }
+          - { type: PAPER,  version: '1.17.1',  java: java16, player: true }
+          - { type: PAPER,  version: '1.18.2',  java: java17, player: true }
+          - { type: PAPER,  version: '1.19.4',  java: java17, player: true }
+          - { type: PAPER,  version: '1.20.6',  java: java21, player: true }
+          - { type: PAPER,  version: '1.21.11', java: java21, player: true }
+          - { type: PAPER,  version: '26.1.2',  java: java25, player: true }
+          - { type: PAPER,  version: '26.2',    java: java25 }
+          - { type: PAPER,  version: '26.3',    java: java25 }
+          # Spigot, built with BuildTools, which needs a JDK (the java8 image has one).
+          - { type: SPIGOT, version: '1.8.8',   java: java8, player: true }
+          - { type: SPIGOT, version: '1.9.4',   java: java8, player: true }
+          - { type: SPIGOT, version: '1.10.2',  java: java8, player: true }
+          - { type: SPIGOT, version: '1.11.2',  java: java8, player: true }
+          - { type: SPIGOT, version: '1.12.2',  java: java8, player: true }
+          - { type: SPIGOT, version: '1.13.2',  java: java8, player: true }
+          - { type: SPIGOT, version: '1.14.4',  java: java8, player: true }
+          - { type: SPIGOT, version: '1.15.2',  java: java8, player: true }
+          - { type: SPIGOT, version: '1.16.5',  java: java8, player: true }
+          - { type: SPIGOT, version: '1.17.1',  java: java17-jdk, player: true }
+          - { type: SPIGOT, version: '1.18.2',  java: java17-jdk, player: true }
+          - { type: SPIGOT, version: '1.19.4',  java: java17-jdk, player: true }
+          - { type: SPIGOT, version: '1.20.6',  java: java21-jdk, player: true }
+          - { type: SPIGOT, version: '1.21.11', java: java21-jdk, player: true }
+          - { type: SPIGOT, version: '26.1.2',  java: java25-jdk, player: true }
+          - { type: SPIGOT, version: '26.2',    java: java25-jdk }
+          - { type: SPIGOT, version: '26.3',    java: java25-jdk }
+    name: Smoke ${{ matrix.type }} ${{ matrix.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: plugin-jar
+          path: jars
+      - name: Run server
+        run: |
+          jar=$(find jars -name 'PermissionsEx-*.jar' ! -name '*-shaded.jar' | head -1)
+          PLAYER_TEST="${{ matrix.player && '1' || '0' }}" \
+            bash scripts/smoke-test.sh "${{ matrix.type }}" "${{ matrix.version }}" "${{ matrix.java }}" "$jar"

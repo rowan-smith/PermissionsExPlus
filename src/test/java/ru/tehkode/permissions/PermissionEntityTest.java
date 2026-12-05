@@ -129,4 +129,40 @@ public class PermissionEntityTest extends PEXTestBase {
         assertEquals(1, ownPerms.size(), "Only regular permission should appear in own permissions");
         assertTrue(ownPerms.contains("regular.perm"));
     }
+
+    @Test
+    public void testTimedGroupNameParsing() {
+        assertEquals("vip", PermissionUser.getTimedGroupName("group-vip-until"));
+        assertEquals("my-group", PermissionUser.getTimedGroupName("group-my-group-until"));
+        assertNull(PermissionUser.getTimedGroupName("prefix"));
+        assertNull(PermissionUser.getTimedGroupName("group-weight"));
+        assertNull(PermissionUser.getTimedGroupName("rank-until"));
+        assertNull(PermissionUser.getTimedGroupName("group--until"));
+    }
+
+    @Test
+    public void testTimedGroupExpires() throws InterruptedException {
+        PermissionUser user = manager.getUser("TestUser");
+        user.addGroup("timedgroup", null, 1);
+        assertTrue(user.getOwnParentIdentifiers(null).contains("timedgroup"));
+        assertNotNull(user.getOwnOption("group-timedgroup-until", null, null));
+
+        long deadline = System.currentTimeMillis() + 5000;
+        while (user.getOwnParentIdentifiers(null).contains("timedgroup") && System.currentTimeMillis() < deadline) {
+            Thread.sleep(100);
+        }
+
+        assertFalse(user.getOwnParentIdentifiers(null).contains("timedgroup"), "Timed group should be removed after expiry");
+        assertNull(user.getOwnOption("group-timedgroup-until", null, null), "Expiry marker should be removed");
+    }
+
+    @Test
+    public void testExpiredTimedGroupWithUnrelatedOptions() {
+        PermissionUser user = manager.getUser("TestUser");
+        user.setOption("rank-until", "notanumber");
+        user.addGroup("timedgroup", null);
+        user.setOption("group-timedgroup-until", Long.toString(System.currentTimeMillis() / 1000 - 10));
+        user.updateTimedGroups();
+        assertFalse(user.getOwnParentIdentifiers(null).contains("timedgroup"));
+    }
 }

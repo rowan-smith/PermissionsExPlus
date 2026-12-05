@@ -591,7 +591,15 @@ public class PermissionUser extends PermissionEntity {
 				if (group == null) { // Not a timed group
 					continue;
 				}
-				long groupLifetime = Long.parseLong(entry.getValue());
+
+				long groupLifetime;
+				try {
+					groupLifetime = Long.parseLong(entry.getValue());
+				} catch (NumberFormatException e) {
+					manager.getLogger().warning("Invalid timed group expiry '" + entry.getValue() + "' for option '" + entry.getKey() + "' on user " + getIdentifier());
+					continue;
+				}
+
 				if (groupLifetime > 0 && groupLifetime <= System.currentTimeMillis() / 1000) { // check for expiration
 					removeGroups.add(Maps.immutableEntry(group, world.getKey()));
 				} else {
@@ -601,8 +609,9 @@ public class PermissionUser extends PermissionEntity {
 		}
 
 		for (Map.Entry<String, String> ent : removeGroups) {
-			this.setOption("group-" + ent.getKey() + "-until", null, ent.getValue()); // remove option
+			// Remove membership before the marker option, so a failure leaves the expiry in place to retry
 			this.removeGroup(ent.getKey(), ent.getValue()); // remove membership
+			this.setOption("group-" + ent.getKey() + "-until", null, ent.getValue()); // remove option
 			if (isDebug()) {
 				manager.getLogger().log(Level.INFO, ent.getValue() != null ? "Timed group '{0}' in world '{1}' expired from user {2}/{3}"
 						: "Timed group {0} expired from user {2}/{3}", new Object[]{ent.getKey(), ent.getValue(), getIdentifier(), getName()});
@@ -616,9 +625,10 @@ public class PermissionUser extends PermissionEntity {
 	}
 
 	static String getTimedGroupName(String option) {
-		if (!option.startsWith("group-") && !option.endsWith("-until")) {
+		if (!option.startsWith("group-") || !option.endsWith("-until") || option.length() <= "group-".length() + "-until".length()) {
 			return null;
 		}
+
 		return option.substring("group-".length(), option.length() - "-until".length());
 	}
 

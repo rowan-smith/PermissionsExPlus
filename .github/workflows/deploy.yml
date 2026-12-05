@@ -23,7 +23,7 @@ jobs:
           cache: 'maven'
 
       - name: Build with Maven
-        run: mvn -B package --no-transfer-progress -P mc-1.8.8
+        run: mvn -B package --no-transfer-progress
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
