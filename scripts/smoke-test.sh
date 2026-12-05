@@ -513,11 +513,13 @@ if [ "${PLAYER_TEST:-0}" = 1 ]; then
         pex_allowed='Registered groups'
         pex_denied="don't have enough permissions"
         gm_denied='permission|Unknown|incomplete'
+        # 1.8.8 replies "Your game mode has been updated"; later versions name the mode.
+        gm_changed='[Cc]reative|[Ss]urvival [Mm]ode|game mode has been updated'
         allowed() { check_player "$1" "/pex groups list" "$pex_allowed" "$pex_denied"; }
         denied() { check_player "$1" "/pex groups list" "$pex_denied" "$pex_allowed"; }
 
         denied "denied /pex groups list without a grant"
-        check_player "denied /gamemode without a grant" "/gamemode creative" "$gm_denied" '[Cc]reative [Mm]ode'
+        check_player "denied /gamemode without a grant" "/gamemode creative" "$gm_denied" "$gm_changed"
 
         rcon "pex user PexBot add permissions.manage.groups.list" >/dev/null
         allowed "allowed after a user grant"
@@ -563,10 +565,10 @@ if [ "${PLAYER_TEST:-0}" = 1 ]; then
             player_start=$(date +%s)
             rcon "pex user PexBot group add playergroup * 40" >/dev/null
             allowed "allowed in a timed group"
-            check_player "allowed /gamemode in a timed group" "/gamemode creative" '[Cc]reative' "$gm_denied"
+            check_player "allowed /gamemode in a timed group" "/gamemode creative" "$gm_changed" "$gm_denied"
             wait_until $((player_start + 45))
             denied "denied after the timed group expired"
-            check_player "denied /gamemode after the timed group expired" "/gamemode survival" "$gm_denied" '[Ss]urvival [Mm]ode'
+            check_player "denied /gamemode after the timed group expired" "/gamemode survival" "$gm_denied" "$gm_changed"
 
             player_start=$(date +%s)
             rcon "pex user PexBot timed add permissions.manage.groups.list 30" >/dev/null
