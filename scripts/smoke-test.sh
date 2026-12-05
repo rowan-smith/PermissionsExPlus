@@ -592,8 +592,10 @@ if [ "${PLAYER_TEST:-0}" = 1 ]; then
         pex_allowed='Registered groups'
         pex_denied="don't have enough permissions"
         gm_denied='permission|Unknown|incomplete'
-        # 1.8.8 replies "Your game mode has been updated"; later versions name the mode.
-        gm_changed='[Cc]reative|[Ss]urvival [Mm]ode|game mode has been updated'
+        # 1.8.8 replies "Your game mode has been updated"; later versions "Set own game mode
+        # to Creative Mode". A denial on 1.19+ echoes "gamemode creative<--[HERE]", so a
+        # bare "creative" is no sign the command ran.
+        gm_changed='[Cc]reative [Mm]ode|[Ss]urvival [Mm]ode|game mode has been updated'
         allowed() { check_player "$1" "/pex groups list" "$pex_allowed" "$pex_denied"; }
         denied() { check_player "$1" "/pex groups list" "$pex_denied" "$pex_allowed"; }
 
