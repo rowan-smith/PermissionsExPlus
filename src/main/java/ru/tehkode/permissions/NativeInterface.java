@@ -46,4 +46,15 @@ public interface NativeInterface {
 	 * @param event The event to call
 	 */
 	public void callEvent(PermissionEvent event);
+
+	/**
+	 * Runs a task on the server's main thread: now if called from it, otherwise as soon
+	 * as the main thread is free. Background timers use this so that their changes never
+	 * race the commands and plugins changing the same data on the main thread.
+	 *
+	 * @param task The task to run
+	 */
+	default void runSync(Runnable task) {
+		task.run();
+	}
 }

@@ -165,4 +165,48 @@ public class PermissionEntityTest extends PEXTestBase {
         user.updateTimedGroups();
         assertFalse(user.getOwnParentIdentifiers(null).contains("timedgroup"));
     }
+
+    @Test
+    public void testTimedPermissionExpires() throws InterruptedException {
+        PermissionUser user = manager.getUser("ExpiryUser");
+        user.addTimedPermission("short.timed", null, 1);
+        assertTrue(user.has("short.timed"));
+
+        long deadline = System.currentTimeMillis() + 5000;
+        while (user.getTimedPermissions(null).contains("short.timed") && System.currentTimeMillis() < deadline) {
+            Thread.sleep(100);
+        }
+
+        PermissionUser current = manager.getUser("ExpiryUser");
+        assertFalse(current.getTimedPermissions(null).contains("short.timed"), "Timed permission should expire");
+        assertFalse(current.has("short.timed"));
+    }
+
+    @Test
+    public void testRegrantedTimedPermissionOutlivesFirstGrant() throws InterruptedException {
+        PermissionUser user = manager.getUser("RegrantUser");
+        user.addTimedPermission("regrant.timed", null, 1);
+        user.addTimedPermission("regrant.timed", null, 3600);
+
+        // The first grant's expiry fires after a second; it must not remove the longer grant.
+        Thread.sleep(2500);
+
+        PermissionUser current = manager.getUser("RegrantUser");
+        assertTrue(current.has("regrant.timed"), "A re-granted timed permission should keep its new lifetime");
+        long stored = current.getData().getPermissions(null).stream().filter(p -> p.startsWith("regrant.timed:")).count();
+        assertEquals(1, stored, "Re-granting should replace the stored entry, not add a second one");
+    }
+
+    @Test
+    public void testTimedPermissionExpiryKeepsLaterChanges() throws InterruptedException {
+        PermissionUser user = manager.getUser("LaterUser");
+        user.addTimedPermission("later.timed", null, 1);
+        user.addPermission("later.permanent");
+
+        Thread.sleep(2500);
+
+        PermissionUser current = manager.getUser("LaterUser");
+        assertFalse(current.has("later.timed"));
+        assertTrue(current.getOwnPermissions(null).contains("later.permanent"), "Expiry must not undo later changes");
+    }
 }

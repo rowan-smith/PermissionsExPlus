@@ -75,6 +75,13 @@ public class PermissionManager {
 		return config;
 	}
 
+	/**
+	 * Runs a task on the server's main thread (see {@link NativeInterface#runSync}).
+	 */
+	void runSync(Runnable task) {
+		nativeI.runSync(task);
+	}
+
 	void scheduleTimedGroupsCheck(long nextExpiration, final String identifier) {
 		if (executor == null) {
 			return;
@@ -94,11 +101,16 @@ public class PermissionManager {
 					// Unregister first so updateTimedGroups() can schedule the next expiry for this user
 					clearTimedGroupsTasks.remove(identifier);
 
-					try {
-						getUser(identifier).updateTimedGroups();
-					} catch (Throwable t) {
-						logger.log(Level.SEVERE, "Failed to expire timed groups for user " + identifier, t);
-					}
+					runSync(new Runnable() {
+						@Override
+						public void run() {
+							try {
+								getUser(identifier).updateTimedGroups();
+							} catch (Throwable t) {
+								logger.log(Level.SEVERE, "Failed to expire timed groups for user " + identifier, t);
+							}
+						}
+					});
 				}
 			}, newDelay, TimeUnit.SECONDS));
 		}

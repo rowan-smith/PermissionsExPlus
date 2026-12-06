@@ -404,6 +404,15 @@ public class PermissionsEx extends JavaPlugin implements NativeInterface {
 		}
 	}
 
+	@Override
+	public void runSync(Runnable task) {
+		if (getServer().isPrimaryThread()) {
+			task.run();
+		} else if (isEnabled()) {
+			getServer().getScheduler().runTask(this, task);
+		}
+	}
+
 	public static boolean isAvailable() {
 		Plugin plugin = getPlugin();
 

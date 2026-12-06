@@ -727,25 +727,20 @@ public abstract class PermissionEntity {
 			this.timedPermissions.put(world, new LinkedList<String>());
 		}
 
-		this.timedPermissions.get(world).add(permission);
-
-		final String finalWorld = world;
+		// Granting it again replaces the earlier grant and its expiry.
+		if (!this.timedPermissions.get(world).contains(permission)) {
+			this.timedPermissions.get(world).add(permission);
+		}
 
 		if (lifeTime > 0) {
-			TimerTask task = new TimerTask() {
-
-				@Override
-				public void run() {
-					removeTimedPermission(permission, finalWorld);
-				}
-			};
-
-			this.manager.registerTask(task, lifeTime);
+			scheduleTimedPermissionExpiry(permission, backendWorld, lifeTime);
 
 			long expiry = (System.currentTimeMillis() / 1000L) + lifeTime;
 			this.timedPermissionsTime.put(world + ":" + permission, expiry);
 
+			final String stored = permission + TIMED_PERMISSION_SEPARATOR;
 			List<String> currentPerms = new LinkedList<>(getData().getPermissions(backendWorld));
+			currentPerms.removeIf(p -> p.startsWith(stored) && isTimedEntry(p));
 			currentPerms.add(permission + TIMED_PERMISSION_SEPARATOR + expiry);
 			getData().setPermissions(currentPerms, backendWorld);
 		}
@@ -814,13 +809,7 @@ public abstract class PermissionEntity {
 				this.timedPermissions.get(worldKey).add(permissionName);
 				this.timedPermissionsTime.put(worldKey + ":" + permissionName, expiry);
 
-				TimerTask task = new TimerTask() {
-					@Override
-					public void run() {
-						removeTimedPermission(permissionName, world);
-					}
-				};
-				this.manager.registerTask(task, remaining);
+				scheduleTimedPermissionExpiry(permissionName, world, remaining);
 			} else {
 				iter.remove();
 				changed = true;
@@ -830,6 +819,49 @@ public abstract class PermissionEntity {
 		if (changed) {
 			getData().setPermissions(perms, world);
 		}
+	}
+
+	/**
+	 * Schedules the removal of a timed permission when it expires.
+	 *
+	 * The task looks the entity up again when it fires instead of using this object: an
+	 * offline user who is not stored in the manager's cache gets a new PermissionUser,
+	 * each with its own copy of the data, every time it is looked up, and writing
+	 * through an old copy would undo every change made since. It runs on the main
+	 * thread, so it never races commands changing the same data.
+	 */
+	private void scheduleTimedPermissionExpiry(final String permission, final String world, int delay) {
+		final Type type = getType();
+		final String identifier = getIdentifier();
+		final PermissionManager manager = this.manager;
+
+		manager.registerTask(new TimerTask() {
+			@Override
+			public void run() {
+				manager.runSync(new Runnable() {
+					@Override
+					public void run() {
+						PermissionEntity current = type == Type.GROUP ? manager.getGroup(identifier) : manager.getUser(identifier);
+						if (current != null) {
+							current.expireTimedPermission(permission, world);
+						}
+					}
+				});
+			}
+		}, delay);
+	}
+
+	/**
+	 * Removes a timed permission whose time is up. Does nothing if it was removed already
+	 * or granted again for longer since this expiry was scheduled.
+	 */
+	void expireTimedPermission(String permission, String world) {
+		String worldKey = world == null ? "" : world;
+		Long expiry = this.timedPermissionsTime.get(worldKey + ":" + permission);
+		if (expiry == null || expiry > System.currentTimeMillis() / 1000L) {
+			return;
+		}
+		removeTimedPermission(permission, world);
 	}
 
 	protected void callEvent(PermissionEntityEvent event) {
