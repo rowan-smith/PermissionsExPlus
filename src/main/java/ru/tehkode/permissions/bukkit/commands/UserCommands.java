@@ -361,7 +361,7 @@ public class UserCommands extends PermissionsCommand {
 			return;
 		}
 
-		List<String> permissions = user.getOwnPermissions(worldName);
+		List<String> permissions = new ArrayList<>(user.getOwnPermissions(worldName));
 
 		try {
 			int sourceIndex = this.getPosition(this.autoCompletePermission(user, args.get("permission"), worldName, "permission"), permissions);

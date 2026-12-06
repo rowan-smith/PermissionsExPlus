@@ -391,8 +391,26 @@ public class PermissionsEx extends JavaPlugin implements NativeInterface {
 	}
 
 	@Override
-	public void callEvent(PermissionEvent event) {
-		getServer().getPluginManager().callEvent(event);
+	public void callEvent(final PermissionEvent event) {
+		if (event.isAsynchronous() || getServer().isPrimaryThread()) {
+			getServer().getPluginManager().callEvent(event);
+			return;
+		}
+
+		// PEX events are synchronous; Bukkit refuses to fire them off the main thread.
+		// Changes made from background tasks (timed groups/permissions expiring) hop back here.
+		if (isEnabled()) {
+			getServer().getScheduler().runTask(this, () -> getServer().getPluginManager().callEvent(event));
+		}
+	}
+
+	@Override
+	public void runSync(Runnable task) {
+		if (getServer().isPrimaryThread()) {
+			task.run();
+		} else if (isEnabled()) {
+			getServer().getScheduler().runTask(this, task);
+		}
 	}
 
 	public static boolean isAvailable() {

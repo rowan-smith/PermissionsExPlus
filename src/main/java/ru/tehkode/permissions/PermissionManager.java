@@ -29,12 +29,8 @@ import ru.tehkode.permissions.events.PermissionSystemEvent;
 import ru.tehkode.permissions.exceptions.PermissionBackendException;
 
 import java.util.*;
-import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ConcurrentMap;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.TimeUnit;
+import java.util.concurrent.*;
+import java.util.logging.Level;
 import java.util.logging.Logger;
 
 /**
@@ -50,7 +46,7 @@ public class PermissionManager {
 	private final NativeInterface nativeI;
 	private final Logger logger;
 	protected ScheduledExecutorService executor;
-	private final Map<String, ScheduledFuture<?>> clearTimedGroupsTasks = new HashMap<>();
+	private final Map<String, ScheduledFuture<?>> clearTimedGroupsTasks = new ConcurrentHashMap<>();
 	protected boolean debugMode = false;
 	protected boolean allowOps = false;
 	protected boolean userAddGroupsLast = false;
@@ -79,16 +75,42 @@ public class PermissionManager {
 		return config;
 	}
 
+	/**
+	 * Runs a task on the server's main thread (see {@link NativeInterface#runSync}).
+	 */
+	void runSync(Runnable task) {
+		nativeI.runSync(task);
+	}
+
 	void scheduleTimedGroupsCheck(long nextExpiration, final String identifier) {
+		if (executor == null) {
+			return;
+		}
+
 		ScheduledFuture<?> future = clearTimedGroupsTasks.get(identifier);
-		long newDelay = (nextExpiration - (System.currentTimeMillis() / 1000));
+		long newDelay = Math.max(0, nextExpiration - (System.currentTimeMillis() / 1000));
 
 		if (future == null || future.isDone() || future.getDelay(TimeUnit.SECONDS) > newDelay) {
+			if (future != null) {
+				future.cancel(false);
+			}
+
 			clearTimedGroupsTasks.put(identifier, executor.schedule(new Runnable() {
 				@Override
 				public void run() {
-					getUser(identifier).updateTimedGroups();
+					// Unregister first so updateTimedGroups() can schedule the next expiry for this user
 					clearTimedGroupsTasks.remove(identifier);
+
+					runSync(new Runnable() {
+						@Override
+						public void run() {
+							try {
+								getUser(identifier).updateTimedGroups();
+							} catch (Throwable t) {
+								logger.log(Level.SEVERE, "Failed to expire timed groups for user " + identifier, t);
+							}
+						}
+					});
 				}
 			}, newDelay, TimeUnit.SECONDS));
 		}

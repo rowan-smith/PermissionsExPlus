@@ -13,4 +13,4 @@
 
 # Node
 node_modules/
-.docusaurus
+.docusaurus.spigot-cache/
