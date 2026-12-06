@@ -14,6 +14,7 @@
 #                  real in-game permission checks follow grants, revokes and expiries
 #   SKIP_SLOW=1    skip the checks that wait for timed groups/permissions to expire
 #   KEEP=1         leave the containers running afterwards, for debugging
+#   FORCE_CONSOLE=1  send commands through the console pipe, as when RCON is broken
 #   SPIGOT_CACHE   directory of Spigot jars built by BuildTools. A cached
 #                  spigot_server-<version>.jar skips BuildTools; a fresh build is saved
 #                  there once the server has started.
@@ -71,6 +72,7 @@ MSYS_NO_PATHCONV=1 docker create --name "$name" -i -v /data \
     -e EULA=TRUE "${server[@]}" -e ONLINE_MODE=FALSE -e MEMORY="$memory" \
     -e ENABLE_RCON=true -e RCON_PASSWORD=pex -e LEVEL_TYPE=FLAT -e SPAWN_PROTECTION=0 \
     -e MODE=survival -e DIFFICULTY=peaceful -e ALLOW_NETHER=false \
+    -e CREATE_CONSOLE_IN_PIPE=true \
     "itzg/minecraft-server:$java" >/dev/null
 docker cp "$work/staging/." "$name:/plugins/"
 
@@ -205,11 +207,21 @@ if ! log | grep -E '\[PermissionsEx\] Enabling PermissionsEx' >/dev/null \
     exit 1
 fi
 
+# Commands go over RCON. If RCON is unavailable they go to the server console through
+# the image's named pipe instead (see wait_for_rcon); replies are then read from the
+# server log, which run() reads in either case.
+channel=rcon
+
 # Older servers sometimes drop a new RCON connection before it is authenticated; the
 # command was never sent then, so sending it again is safe. Output is joined onto one
 # line with colour codes removed.
 rcon() {
     local output attempt
+    if [ "$channel" = console ]; then
+        # As the server user, which owns the pipe.
+        docker exec --user 1000 "$name" mc-send-to-console "$1" >/dev/null 2>&1 || true
+        return 0
+    fi
     for attempt in 1 2 3 4 5; do
         output="$(docker exec "$name" rcon-cli --host 127.0.0.1 --port 25575 --password pex "$1" 2>&1 \
             | sed 's/\x1b\[[0-9;]*m//g; s/§.//g' | tr '\n' ' ' | tr -s ' ')" || true
@@ -230,31 +242,31 @@ rcon_reachable() {
     esac
 }
 
-# Spigot 1.14.4 and Paper 1.13.2 have occasionally logged "RCON running" and then
-# refused every connection for the whole run, with nothing in the log. Restart once
-# then, showing which TCP ports were listening (25575 is 63E7 in /proc/net/tcp).
+# Paper and Spigot 1.13-1.14 sometimes log "RCON running" but never listen on the port,
+# and restarting does not reliably cure it. PermissionsEx is not involved, so the run
+# carries on over the console pipe, and says so.
 wait_for_rcon() {
-    local _ starts
-    for _ in $(seq 1 30); do
-        rcon_reachable && return 0
+    local _ output tries=30
+    [ "${FORCE_CONSOLE:-0}" = 1 ] && tries=0
+    for _ in $(seq 1 "$tries"); do
+        if rcon_reachable; then
+            channel=rcon
+            return 0
+        fi
         sleep 2
     done
-    echo "RCON refuses connections; listening TCP sockets (local address:port in hex):"
+    echo "note: RCON refuses connections; listening TCP sockets (25575 is 63E7):"
     docker exec "$name" sh -c "awk '\$4 == \"0A\" { print \$2 }' /proc/net/tcp /proc/net/tcp6" || true
+    channel=console
+    output="$(run "list")"
+    if printf '%s' "$output" | grep -qE 'players online|There are [0-9]+'; then
+        echo "note: continuing over the console pipe instead of RCON"
+        return 0
+    fi
     plugin_log
-    echo "Restarting $type $version once"
-    starts="$(log | grep -cE "$ready" || true)"
-    docker restart "$name" >/dev/null
-    wait_for_start "$starts"
-    for _ in $(seq 1 30); do
-        rcon_reachable && return 0
-        sleep 2
-    done
-    plugin_log
-    echo "FAIL: RCON refused connections after a restart"
+    echo "FAIL: neither RCON nor the console pipe reached the server (got: $output)"
     exit 1
 }
-wait_for_rcon
 
 failures=0
 fail() { echo "FAIL $1"; failures=$((failures + 1)); }
@@ -263,10 +275,18 @@ fail() { echo "FAIL $1"; failures=$((failures + 1)); }
 # server logged meanwhile: depending on the server, Adventure delivers PEX's replies
 # to the RCON sender or to the console log.
 run() { # <command>
-    local before
+    local before _
     before=$(log | wc -l)
     rcon "$1"
     printf ' '
+    if [ "$channel" = console ]; then
+        # The reply reaches the log only once the server thread has run the command.
+        for _ in 1 2 3 4 5 6 7 8 9 10; do
+            [ "$(log | wc -l)" -gt "$before" ] && break
+            sleep 0.5
+        done
+        sleep 0.5
+    fi
     log | tail -n +"$((before + 1))" | tr '\n' ' '
 }
 
@@ -323,6 +343,8 @@ wait_until() { # <epoch seconds>
     [ "$1" -gt "$now" ] && sleep $(( $1 - now ))
     return 0
 }
+
+wait_for_rcon
 
 # Each section uses its own users and groups, so one failure does not cascade.
 
