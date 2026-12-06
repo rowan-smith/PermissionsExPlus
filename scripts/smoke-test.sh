@@ -20,8 +20,8 @@
 #                  there once the server has started.
 #
 # examples:
-#   scripts/smoke-test.sh PAPER 1.21.11 java21 target/PermissionsEx-1.23.7.jar
-#   PLAYER_TEST=1 scripts/smoke-test.sh SPIGOT 1.8.8 java8 target/PermissionsEx-1.23.7.jar
+#   scripts/smoke-test.sh PAPER 1.21.11 java21 target/PermissionsEx-1.23.8.jar
+#   PLAYER_TEST=1 scripts/smoke-test.sh SPIGOT 1.8.8 java8 target/PermissionsEx-1.23.8.jar
 set -euo pipefail
 
 type="$1"; version="$2"; java="$3"; jar="$4"
