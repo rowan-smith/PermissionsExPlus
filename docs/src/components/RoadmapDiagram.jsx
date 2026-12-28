@@ -51,12 +51,24 @@ const diagrams = {
     nodes: [platform(),legacy(160),core(160),api(260)],
     edges: [edge([[450,116],[450,160]]),edge([[310,83],[155,83],[155,160]],'wires',165,76),edge([[155,226],[155,293],[310,293]],'uses',165,286),edge([[450,226],[450,260]],'implements',463,248)],
   },
-  configuration: {
-    height: 350, title: '1.26.0 — configuration and storage infrastructure',
-    description: 'The independent Configuration module owns schema and migration infrastructure while preserving the original monolithic config.yml. Core consumes typed settings and modernises persistence without changing permission data.',
+  storage: {
+    height: 350, title: '1.26.0 — storage infrastructure',
+    description: 'Core modernises persistence and connection lifecycle. The original config.yml and permission data formats remain unchanged; no separate Configuration module yet.',
     groups: [jar(350)],
-    nodes: [platform(),legacy(160),core(160),config(160),api(260)],
+    nodes: [platform(),legacy(160),node('core',310,160,280,66,'core','Core','Storage SPI and resource lifecycle'),node('settings',625,160,240,66,'neutral','Legacy config.yml','Existing settings and layout'),api(260)],
     edges: [edge([[450,116],[450,160]]),edge([[310,83],[155,83],[155,160]]),edge([[590,193],[625,193]]),edge([[155,226],[155,293],[310,293]]),edge([[450,226],[450,260]])],
+  },
+  configuration: {
+    height: 432, title: '1.29.0 — complete configuration overhaul',
+    description: 'The new Configuration module owns typed settings, schemas, versioning and migrations. All six Maven modules remain bundled in one Spigot JAR; the active configuration format changes, but permission data does not.',
+    groups: [jar(432)],
+    nodes: [platform(),legacy(160),core(160,true),commands(160),config(260),api(350)],
+    edges: [
+      edge([[450,116],[450,160]]),edge([[310,83],[155,83],[155,160]]),edge([[590,83],[745,83],[745,160]]),
+      edge([[155,226],[155,383],[310,383]]),edge([[450,226],[450,350]],'implements',463,337),
+      edge([[745,226],[745,242],[610,242],[610,383],[590,383]]),
+      edge([[590,193],[600,193],[600,293],[625,293]]),
+    ],
   },
   configSplit: {
     height: 330, title: '1.29.0 — configuration layout split',
@@ -95,15 +107,14 @@ const diagrams = {
     ],
   },
   commands: {
-    height: 432, title: '1.27.0 — shared command infrastructure',
-    description: 'Spigot registers commands and wires the compatibility facade and Core. Commands and LegacyApiAdapter consume PexApi; Core implements it and uses Configuration.',
-    groups: [jar(432)],
-    nodes: [platform(),legacy(160),core(160),commands(160),config(260),api(350)],
+    height: 350, title: '1.27.0 — shared command infrastructure',
+    description: 'Spigot registers commands and wires Core and compatibility facades. Commands and LegacyApiAdapter consume PexApi. The original configuration implementation and file layout remain unchanged.',
+    groups: [jar(350)],
+    nodes: [platform(),legacy(160),core(160),commands(160),api(260)],
     edges: [
       edge([[450,116],[450,160]]),edge([[310,83],[155,83],[155,160]]),edge([[590,83],[745,83],[745,160]]),
-      edge([[155,226],[155,383],[310,383]]),edge([[450,226],[450,350]],'implements',463,337),
-      edge([[745,226],[745,242],[610,242],[610,383],[590,383]]),
-      edge([[590,193],[600,193],[600,293],[625,293]]),
+      edge([[155,226],[155,293],[310,293]]),edge([[450,226],[450,260]],'implements',463,248),
+      edge([[745,226],[745,293],[590,293]]),
     ],
   },
   commandFlow: {
@@ -121,7 +132,7 @@ const diagrams = {
   },
   modernCore: {
     height: 365, title: '1.28.0 — modern Core internals',
-    description: 'Legacy and command facades keep consuming PexApi. Core implements it using specialised managers, a resolver, cache, persistence, events and concurrency services. Configuration stays independent.',
+    description: 'Legacy and command facades keep consuming PexApi. Core implements it using specialised managers, a resolver, cache, persistence, events and concurrency services. The original configuration implementation and config.yml remain in place; the dedicated Configuration module arrives in 1.29.0.',
     groups: [group(12,126,876,153,'Core internals — platform independent')],
     nodes: [
       node('legacy',25,16,260,64,'legacy','LegacyApiAdapter','Compatibility facade'),
@@ -131,7 +142,7 @@ const diagrams = {
         'User / group managers','Permission resolver','Cache and invalidation',
         'Storage and transactions','Events and concurrency','Platform service ports',
       ].map((t,i)=>node('c'+i,30+(i%3)*282,156+Math.floor(i/3)*55,276,48,'core',t)),
-      node('config',320,296,260,56,'config','Configuration','Validated settings'),
+      node('config',320,296,260,56,'neutral','Legacy config.yml','Original layout retained'),
     ],
     edges: [edge([[155,16],[155,5],[745,5],[745,16]]),edge([[580,48],[615,48]]),edge([[745,126],[745,80]],'implements',758,108),edge([[450,279],[450,296]])],
   },
