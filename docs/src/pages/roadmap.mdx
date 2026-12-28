@@ -20,7 +20,7 @@ This roadmap describes proposed release scopes and acceptance criteria, not ship
 | 1.24.0 | API and implementation decoupling | Spigot, Core, PexApi |
 | 1.25.0 | Legacy API isolation | LegacyApiAdapter |
 | 1.26.0 | Storage infrastructure modernisation (legacy configuration retained) | None |
-| 1.27.0 | Command infrastructure modernisation | Commands |
+| 1.27.0 | Legacy and modern command adapters (legacy default) | LegacyCommandAdapter, ModernCommandAdapter |
 | 1.28.0 | Core infrastructure modernisation | None |
 | 1.29.0 | Complete configuration overhaul and H2 default — first intentional divergence | Configuration |
 | 1.30.0 | Additional platforms | Platform-specific distributions |
@@ -31,7 +31,7 @@ This roadmap describes proposed release scopes and acceptance criteria, not ship
 
 - Support the Bukkit/Spigot family from Minecraft 1.7 through the latest supported release, subject to verified runtime and server compatibility. Preserve Java 8 compatibility for legacy server distributions; newer platform distributions may have higher runtime requirements. Do not assume that a single server API or dependency works on every version.
 - Preserve the original PermissionsEx public binary and behavioural contracts on Spigot throughout 1.x, including plugin identity, class names, method descriptors, constructors, inheritance, public/protected members, events and permission semantics.
-- Preserve existing command syntax, aliases, permission nodes, console access, and existing permission data throughout 1.x. Improvements must not silently change effective permissions.
+- Preserve existing command architecture, syntax, aliases, permission nodes, console access, and existing permission data throughout 1.x. From 1.27.0, legacy commands remain the default; the modern command adapter is an opt-in alternative bundled in the same distribution. Improvements must not silently change effective permissions.
 - Through 1.28.x, preserve the original monolithic configuration file, existing keys, value types, meanings, backend identifiers and defaults. Additional keys may be introduced only if the original PEX version can still load and use the file; verify this against the original implementation rather than assuming unknown keys are ignored. Never remove, rename or relocate legacy settings before 1.29.0.
 - 1.29.0 is the first intentional configuration-format divergence. Introduce the Configuration module, typed schemas, versioning, migration infrastructure and split layout together, before the multi-platform distribution release in 1.30.0. No standalone Configuration module or configuration migration framework is introduced earlier. The default backend remains YAML through 1.28.x; embedded H2 becomes the default for fresh installations in 1.29.0. Legacy permission data, API and command compatibility remain separate guarantees.
 - Maintain a platform-independent public API, one authoritative engine per plugin instance, and a single persistence path. Adapters translate, rather than maintaining separate authoritative state.
@@ -108,27 +108,53 @@ Preserve existing YAML, SQL and H2 data formats and semantics during 1.x. Do not
 
 **Release gate:** backend parity, safe failure and shutdown, and original PEX configuration and permission data remain usable without conversion. Defer configuration schemas, typed configuration framework, layout changes and migration machinery to 1.29.0.
 
-## 1.27.0 — Command infrastructure modernisation
+## 1.27.0 — Dual command architecture
 
 <RoadmapDiagram name="commands" />
 
-Modernise the implementation of commands, not the established PEX user interface. Introduce a platform-independent Commands module with a sender abstraction, registry, parsing, typed arguments, validation, authorisation, dispatch, completion and generated help.
+The original PEX command architecture is a defining feature of PermissionsEx. Preserve it as the default implementation, not merely as a set of aliases for a rewritten parser. Extract its existing registration, dispatch, parsing, handlers, grammar and observable behaviour into LegacyCommandAdapter (PermissionsExCommandAdapter). Introduce a separate ModernCommandAdapter (PermissionsExPlusCommandAdapter) for a new command architecture. Both are bundled in the Spigot distribution; neither requires a separate plugin installation.
 
-Existing commands keep their grammar, aliases, permission nodes and behavioural contracts, including console support, world defaults, quoted inputs and failure behaviour. Improvements to messages and suggestions should be deliberate and tested. Platform adapters handle command registration and thread-sensitive interaction; handlers use PexApi, not storage or Core internals.
+### Module contracts
+
+| Module | Responsibility |
+| --- | --- |
+| LegacyCommandAdapter | Preserve the existing command architecture, grammar, aliases, permission checks, help, ordering, console behaviour and output contracts. Refactor only as required to isolate platform bindings and delegate permission operations. |
+| ModernCommandAdapter | Independent modern registry, typed arguments, validation, completion, generated help and a separately designed command tree. Do not constrain the new grammar to legacy conventions. |
+| Spigot | Select and register the configured adapter, provide sender/platform bindings and own lifecycle and command namespace registration. |
+| PexApi | Shared platform-independent permission operations and contracts. |
+| Core | One authoritative engine, mutation path, cache, event system and storage backend for both adapters. |
+
+Neither adapter depends on the other or bypasses PexApi to access storage. Share permission business operations and platform service contracts where appropriate, but do not force the legacy parser, dispatch or command tree through the modern registry. A small shared command SPI may live in an appropriate existing module or a future dedicated internal module if needed; a separate shared Commands Maven module is not required for this milestone.
+
+### Configuration and registration policy
+
+The following additive setting is proposed for the existing config.yml (exact key subject to compatibility testing):
+
+```yaml
+commands:
+  mode: legacy
+```
+
+| Mode | Behaviour |
+| --- | --- |
+| legacy (default) | Register the original PEX command architecture under its existing root and aliases, including /pex. Missing configuration selects legacy. |
+| modern | Register the modern command architecture under /pex and its documented aliases. Explicit administrator opt-in. |
+
+Exactly one adapter owns the main command namespace at a time. Bundling both does not mean registering both at startup. Simultaneous command trees, a second root, or cross-grammar aliases are possible later only with an explicit collision and authorisation policy; they are not part of the initial guarantee.
+
+Validate the configured mode before registration. Reject invalid values with actionable diagnostics rather than silently selecting another grammar. Apply mode changes on a server restart initially; hot switching is deferred until atomic unregistration/registration, aliases, permission checks, and platform command caches can be verified. The additive setting must not prevent original PEX from loading config.yml. Original PEX is not expected to implement the modern mode.
 
 <RoadmapDiagram name="commandFlow" />
 
-For example, the existing command `/pex user Steve group add Admin` maps to a shared operation that adds a user to a group. New interfaces or alternative syntax can reuse that operation rather than duplicating mutation logic.
+Both adapters invoke the same permission operations through PexApi. For example, the existing command `/pex user Steve group add Admin` remains unchanged in legacy mode; a modern command may invoke the same group-membership operation with a new grammar. Switching modes does not migrate, duplicate or reset permission data.
 
-### Command metadata
+### Independent command documentation and security
 
-Define each command's syntax, aliases, description, permission requirements, typed parameters, completion rules, sender constraints and introduction/deprecation information in one registry. Generate website reference pages and in-game help from this metadata. Authorisation must be enforced at execution, not merely through hiding tab suggestions.
+Maintain separate reference pages for legacy and modern commands. Preserve legacy permissions and behaviour against reference fixtures; give modern commands their own metadata for syntax, aliases, descriptions, permission requirements, sender constraints, typed arguments, completion and help. Generate documentation from the respective source where practical. Authorisation must be enforced during execution in both adapters, not merely through hidden suggestions. Modern commands must not create a path around legacy permission restrictions or Core validation.
 
-A LegacyCommandAdapter (PermissionsExCommandAdapter) is not necessary merely because the syntax is old. If 2.0 needs incompatible grammar or semantics, introduce a translation adapter for the original PEX command contract rather than maintaining two permission engines.
+**Packaging:** six Maven modules in one Spigot JAR: Spigot, LegacyApiAdapter, Core, PexApi, LegacyCommandAdapter and ModernCommandAdapter.
 
-**Packaging:** five Maven modules in one Spigot JAR.
-
-**Release gate:** fixtures exercise legacy command parsing, output, authorisation, console and player execution and persisted results; generated help and command/permission reference agree with the registry; no platform dependency leaks into Commands.
+**Release gate:** legacy mode is the default on fresh installs and upgrades without the new key; unchanged legacy command fixtures pass; modern mode is independently tested; only the selected adapter owns /pex and aliases; invalid modes fail safely; restart-based switching preserves data and permissions; original PEX reads the additive configuration; both adapters use one Core. Record the modern grammar as a separate design decision.
 
 ## 1.28.0 — Core infrastructure modernisation
 
@@ -175,7 +201,7 @@ After Core and command modernisation, introduce the complete, platform-independe
 | Backup and recovery | Preserve the original files; recover interrupted multi-file migrations |
 | Secrets | Never expose credentials in logs, generated examples or diagnostics |
 
-The module owns the whole configuration lifecycle; storage and permission data remain owned by Core. Neither Commands nor PexApi should depend on a configuration file format. No preparatory configuration framework is required in the preceding releases.
+The module owns the whole configuration lifecycle; storage and permission data remain owned by Core. Neither command adapter nor PexApi should depend on a configuration file format. Migrate the existing additive command-mode setting into the new configuration layout (proposed configuration/commands.yml); preserve the administrator's selection, defaulting to legacy when absent. No preparatory configuration framework is required in the preceding releases.
 
 ### Proposed layout
 
@@ -189,6 +215,7 @@ plugins/PermissionsEx/
 │   ├── cache.yml
 │   ├── logging.yml
 │   ├── compatibility.yml
+│   ├── commands.yml
 │   └── platform/
 │       └── spigot.yml
 └── backups/
@@ -235,7 +262,7 @@ Core owns a backend-to-backend migration operation, independent of the Configura
 
 A migration to H2 changes the physical persistence backend, not the 1.x permission model. Document how to back up and restore H2 consistently. After H2 receives new mutations, the original YAML is a stale snapshot: returning to YAML requires a verified reverse export/migration or restoring the pre-migration backup and accepting loss of subsequent changes. Original PEX may not understand the selected H2 driver/database format even if the logical schema is compatible; never promise direct binary database downgrades without testing.
 
-**Packaging:** six Maven modules in one self-contained Spigot JAR: Spigot, LegacyApiAdapter, Core, PexApi, Configuration and Commands. The new Configuration module is bundled, not separately installed.
+**Packaging:** seven Maven modules in one self-contained Spigot JAR: Spigot, LegacyApiAdapter, Core, PexApi, Configuration, LegacyCommandAdapter and ModernCommandAdapter. The new Configuration module is bundled, not separately installed.
 
 **Release gate:** deterministic configuration migration, valid cross-file configuration, failure recovery, repeated startup without duplicate migrations, backups, skipped-version upgrades, documented rollback and unchanged effective permissions. Verify H2 fresh-install defaults, Java/server compatibility, persistence after restart, existing backend preservation, YAML-to-H2 parity, failure recovery and reverse-export or backup restoration guidance. Confirm this release remains API-, command- and permission-data-compatible even though its active configuration is no longer legacy-compatible.
 
@@ -243,18 +270,19 @@ A migration to H2 changes the physical persistence backend, not the 1.x permissi
 
 <RoadmapDiagram name="platforms" />
 
-Add additional platform implementations on top of common Core, Commands, Configuration and PexApi. Spigot remains the legacy-compatible distribution. Velocity, BungeeCord and Sponge are candidates, not a confirmed support list; select platforms based on API maturity, runtime requirements and maintainability.
+Add additional platform implementations on top of common Core, Configuration, PexApi and the command adapters. Spigot remains the legacy-compatible distribution. Velocity, BungeeCord and Sponge are candidates, not a confirmed support list; select platforms based on API maturity, runtime requirements and maintainability.
 
 | Bundled module | Spigot | Other supported platform |
 | --- | --- | --- |
 | PexApi | Yes | Yes |
 | Core | Yes | Yes |
 | Configuration | Yes | Yes |
-| Commands | Yes | Yes |
+| LegacyCommandAdapter | Yes (default) | Yes, subject to verified native bindings |
+| ModernCommandAdapter | Yes (opt-in) | Yes |
 | LegacyApiAdapter | Yes | No |
 | Platform implementation | Spigot | Native implementation |
 
-Every platform ships with the multi-file configuration layout and embedded H2 fresh-install default established in 1.29.0 from its first release. No new platform starts with the legacy monolithic layout or needs a subsequent split-layout migration. Every platform has its own bootstrap, lifecycle, scheduler, identity and permission integration. Document capabilities that a proxy or alternative server platform cannot faithfully represent; do not pretend world-specific operations work on a proxy without a defined context mapping. Reuse common modules at build time, not as shared in-process state across separate servers.
+Every platform ships with the multi-file configuration layout and embedded H2 fresh-install default established in 1.29.0 from its first release. No new platform starts with the legacy monolithic layout or needs a subsequent split-layout migration. Every platform has its own bootstrap, lifecycle, scheduler, identity and permission integration, including command registration. Target both bundled command adapters and legacy mode by default on new platforms as well; isolate Bukkit-specific legacy bindings rather than importing Bukkit into other distributions. If a platform cannot faithfully support the legacy command architecture, document the capability gap and obtain an explicit support/default decision before release rather than silently changing the default. The legacy Java API adapter remains Spigot-only. Document capabilities that a proxy or alternative server platform cannot faithfully represent; do not pretend world-specific operations work on a proxy without a defined context mapping. Reuse common modules at build time, not as shared in-process state across separate servers.
 
 Each platform ships a self-contained artifact with its own runtime requirements. Shared libraries retain the baseline needed by the legacy Spigot distribution. New platform support does not imply automatic cross-server synchronisation: shared storage, cache invalidation and optional messaging require a separately tested consistency model.
 
@@ -303,7 +331,7 @@ With modular infrastructure, compatibility adapters and management interfaces al
 
 ### Legacy compatibility and migration
 
-LegacyApiAdapter translates original PEX binary and behavioural contracts onto the new model. Introduce LegacyCommandAdapter if translation is required to keep original command syntax and semantics. Whether adapters become independently deployable or optional is an open packaging decision, not permission to remove compatibility by default.
+LegacyApiAdapter translates original PEX binary and behavioural contracts onto the new model. Retain the LegacyCommandAdapter and ModernCommandAdapter introduced in 1.27.0. Adapt both to the next-generation permission model while preserving the original command architecture in legacy mode. Legacy remains the default unless a separately approved compatibility decision changes it; there is no automatic command grammar break in 2.0. Whether API compatibility adapters become independently deployable is an open packaging decision; both command adapters remain bundled by default.
 
 Provide explicit migration from existing YAML, SQL and H2 data: backup/export, validation, dry run, translation, effective-permission comparison, apply and verify. Report unsupported or ambiguous data with actionable diagnostics. Keep the source intact until verified; document rollback and recovery. Never grant additional access merely because a legacy rule cannot be represented.
 
@@ -315,11 +343,12 @@ Provide explicit migration from existing YAML, SQL and H2 data: backup/export, v
 | --- | --- | --- | --- | --- | --- |
 | 1.23.x | One monolithic JAR | Native | Preserved | Legacy | Legacy / YAML |
 | 1.24.0 | One bundled Spigot JAR | Delegated | Preserved | Legacy | Legacy / YAML |
-| 1.25.0–1.28.x | One bundled Spigot JAR | Bundled adapter | Preserved | Legacy, additive only | Legacy / YAML |
-| 1.29.0 | One bundled Spigot JAR | Bundled adapter | Preserved | Split layout | Legacy model / H2 |
-| 1.30.0 | One self-contained JAR per platform | Bundled adapter on Spigot | Preserved | Split layout | Legacy model / H2 |
-| 1.31.0 | Per-platform JARs; optional separate web application | Bundled adapter on Spigot | Preserved | Split layout | Legacy model / H2 |
-| 2.0.0 | Per-platform JARs; separate adapters proposed, not decided | Adapter | Adapter if needed | Modern | New schema if adopted |
+| 1.25.0–1.26.x | One bundled Spigot JAR | Bundled adapter | Preserved | Legacy, additive only | Legacy / YAML |
+| 1.27.0–1.28.x | One bundled Spigot JAR | Bundled adapter | Legacy default; modern opt-in | Legacy, additive only | Legacy / YAML |
+| 1.29.0 | One bundled Spigot JAR | Bundled adapter | Legacy default; modern opt-in | Split layout | Legacy model / H2 |
+| 1.30.0 | One self-contained JAR per platform | Bundled adapter on Spigot | Legacy default; modern opt-in | Split layout | Legacy model / H2 |
+| 1.31.0 | Per-platform JARs; optional separate web application | Bundled adapter on Spigot | Legacy default; modern opt-in | Split layout | Legacy model / H2 |
+| 2.0.0 | Per-platform JARs; separate adapters proposed, not decided | Adapter | Both bundled; legacy default | Modern | New schema if adopted |
 
 These are target guarantees, not claims of tested compatibility. Separate Maven modules are not separate plugin installations. The platform split changes the distribution choices, not the number of plugin JARs required on a Spigot server. The web application is a separate deployment concern.
 
@@ -362,7 +391,7 @@ Documentation should be built from the same commit as the corresponding software
 | 1.24.0 | Standalone PexApi Javadoc |
 | 1.25.0 | Separate legacy API Javadoc |
 | 1.26.0 | Storage backend and persistence reference |
-| 1.27.0 | Generated command, alias and permission reference |
+| 1.27.0 | Separate legacy and modern command, alias and permission references; mode-selection guide |
 | 1.28.0 | Core architecture, persistence and concurrency contracts |
 | 1.29.0 | Generated configuration schema/defaults, migration history, split-layout reference, H2 storage and YAML-to-H2 migration/downgrade guide |
 | 1.30.0 | Compatibility reports from integration test results |
@@ -378,7 +407,7 @@ This page is the first roadmap deliverable. Code generation, deployment automati
 ## Open decisions and sequencing
 
 - Exact PexApi namespace, initial surface and internal platform service contracts.
-- Compatibility policy for old integrations and adapters in 2.0, including command translation and packaging.
+- Compatibility policy for old Java integrations and API adapter packaging in 2.0; exact modern command grammar and platform-specific legacy bindings.
 - Storage SPI details, transaction guarantees and eventual cross-server synchronisation strategy.
 - Which additional platforms ship first, and their supported Java/server matrices.
 - Web editor hosting, session transport, change-set atomicity and optional self-hosting.
