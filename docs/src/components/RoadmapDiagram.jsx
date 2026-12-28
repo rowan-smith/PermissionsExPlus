@@ -60,7 +60,7 @@ const diagrams = {
   },
   configuration: {
     height: 432, title: '1.29.0 — complete configuration overhaul',
-    description: 'The new Configuration module owns typed settings, schemas, versioning and migrations. All six Maven modules remain bundled in one Spigot JAR; the active configuration format changes, but permission data does not.',
+    description: 'The new Configuration module owns typed settings, schemas, versioning and migrations. All six Maven modules remain bundled in one Spigot JAR; the active configuration format changes and embedded H2 becomes the fresh-install default. The logical permission model is unchanged.',
     groups: [jar(432)],
     nodes: [platform(),legacy(160),core(160,true),commands(160),config(260),api(350)],
     edges: [
@@ -72,7 +72,7 @@ const diagrams = {
   },
   configSplit: {
     height: 330, title: '1.29.0 — configuration layout split',
-    description: 'First intentional divergence: migrate the original config.yml into global, subsystem and platform-specific files. Existing permission data is unchanged. The Configuration module centrally controls the layout and document schemas.',
+    description: 'First intentional divergence: migrate the original config.yml into global, subsystem and platform-specific files. The configuration-only migration preserves existing permission data and backend selection. The Configuration module centrally controls the layout and document schemas.',
     nodes: [
       node('legacy',25,24,260,70,'legacy','Legacy config.yml','Original monolithic settings','Preserved through 1.28.x'),
       node('manager',320,24,260,70,'config','Configuration module','Layout and schema registry','Recoverable migration'),
@@ -104,6 +104,29 @@ const diagrams = {
       edge([[629,182],[572,182]],'valid',585,174),
       edge([[751,214],[751,255],[147,255],[147,214]],'invalid or migration fails',380,248),
       edge([[147,92],[147,150]],'unsupported',159,123),
+    ],
+  },
+  h2Migration: {
+    height: 392, title: '1.29.0 — H2 default and optional storage migration',
+    description: 'New installations initialise persistent embedded H2. Existing installations keep their active backend. An explicitly authorised YAML-to-H2 migration backs up, imports and verifies data before activating H2; failure retains the original backend.',
+    nodes: [
+      node('fresh',25,20,260,64,'platform','Fresh installation','No existing permission data'),
+      node('existing',320,20,260,64,'legacy','Existing installation','Preserve selected backend'),
+      node('other',615,20,260,64,'core','Existing H2 / SQL','Retain settings and data'),
+      node('new',25,120,260,64,'core','Initialise embedded H2','Persistent file-based database'),
+      node('yaml',320,120,260,64,'legacy','Existing YAML','Remain on YAML by default'),
+      node('backup',615,120,260,64,'config','Explicit migration','Quiesce writes and back up'),
+      node('failure',25,225,260,64,'legacy','Abort safely','Keep YAML active'),
+      node('verify',320,225,260,64,'core','Import and verify H2','Compare effective permissions'),
+      node('stage',615,225,260,64,'core','Stage H2 database','Never overwrite live data'),
+      node('commit',320,320,260,56,'core','Activate verified H2','Keep original YAML backup'),
+    ],
+    edges: [
+      edge([[155,84],[155,120]]),edge([[580,52],[615,52]]),
+      edge([[450,84],[450,120]]),edge([[580,152],[615,152]],'opt in',582,143),
+      edge([[745,184],[745,225]]),edge([[615,257],[580,257]]),
+      edge([[320,257],[285,257]],'fail',286,248),
+      edge([[450,289],[450,320]],'pass',463,308),
     ],
   },
   commands: {
@@ -148,7 +171,7 @@ const diagrams = {
   },
   platforms: {
     height: 292, title: '1.30.0 — independent platform distributions',
-    description: 'Each platform artifact embeds its own copy of shared Commands, Core, Configuration and PexApi and starts with the split configuration layout. Only Spigot includes the legacy Bukkit API adapter. Additional platform selection is proposed.',
+    description: 'Each platform artifact embeds its own copy of shared Commands, Core, Configuration and PexApi and starts with the split configuration layout and H2 fresh-install default. Only Spigot includes the legacy Bukkit API adapter. Additional platform selection is proposed.',
     groups: [
       group(12,12,280,268,'Spigot JAR'),
       group(310,12,280,268,'Velocity JAR (candidate)'),
