@@ -22,7 +22,7 @@ This roadmap describes proposed release scopes and acceptance criteria, not ship
 | 1.26.0 | Storage infrastructure modernisation (legacy configuration retained) | None |
 | 1.27.0 | Command infrastructure modernisation | Commands |
 | 1.28.0 | Core infrastructure modernisation | None |
-| 1.29.0 | Complete configuration overhaul — first intentional divergence | Configuration |
+| 1.29.0 | Complete configuration overhaul and H2 default — first intentional divergence | Configuration |
 | 1.30.0 | Additional platforms | Platform-specific distributions |
 | 1.31.0 | Web and in-game permission editors | EditorCommon, WebEditor, SpigotGui |
 | 2.0.0 | Next-generation permission model | As required; explicit compatibility strategy |
@@ -33,7 +33,7 @@ This roadmap describes proposed release scopes and acceptance criteria, not ship
 - Preserve the original PermissionsEx public binary and behavioural contracts on Spigot throughout 1.x, including plugin identity, class names, method descriptors, constructors, inheritance, public/protected members, events and permission semantics.
 - Preserve existing command syntax, aliases, permission nodes, console access, and existing permission data throughout 1.x. Improvements must not silently change effective permissions.
 - Through 1.28.x, preserve the original monolithic configuration file, existing keys, value types, meanings, backend identifiers and defaults. Additional keys may be introduced only if the original PEX version can still load and use the file; verify this against the original implementation rather than assuming unknown keys are ignored. Never remove, rename or relocate legacy settings before 1.29.0.
-- 1.29.0 is the first intentional configuration-format divergence. Introduce the Configuration module, typed schemas, versioning, migration infrastructure and split layout together, before the multi-platform distribution release in 1.30.0. No standalone Configuration module or configuration migration framework is introduced earlier. Legacy permission data, API and command compatibility remain separate guarantees.
+- 1.29.0 is the first intentional configuration-format divergence. Introduce the Configuration module, typed schemas, versioning, migration infrastructure and split layout together, before the multi-platform distribution release in 1.30.0. No standalone Configuration module or configuration migration framework is introduced earlier. The default backend remains YAML through 1.28.x; embedded H2 becomes the default for fresh installations in 1.29.0. Legacy permission data, API and command compatibility remain separate guarantees.
 - Maintain a platform-independent public API, one authoritative engine per plugin instance, and a single persistence path. Adapters translate, rather than maintaining separate authoritative state.
 - Ship a self-contained plugin JAR for each supported platform; administrators do not install shared internal Maven modules independently.
 - No release dates or additional platforms are committed until implementation and validation are complete.
@@ -195,7 +195,7 @@ plugins/PermissionsEx/
     └── migrations/
 ```
 
-The names and exact grouping are proposed; do not move or repurpose the existing permissions.yml data file or change database schemas. Keep the plugin identity and data directory compatible.
+The names and exact grouping are proposed; do not move or repurpose the existing permissions.yml data file or change database schemas. Keep the plugin identity and data directory compatible. The existing permissions.yml is present for YAML-backed installations; new H2-backed installations instead create an embedded database in the plugin data directory.
 
 The root config.yml contains global settings and an independent layout version. Each configuration document has its own schema version, independent of the Maven artifact version and permission data schema. Shared settings have the same structure on every platform; only the relevant platform extension is generated. Later changes to a single document do not need to bump every schema.
 
@@ -205,11 +205,39 @@ The root config.yml contains global settings and an independent layout version. 
 
 Detect the known legacy layout and automatically migrate supported 1.x configurations, including skipped releases, before activating Core. Preserve the original configuration and unknown settings where safe, or explicitly diagnose unmapped values. Stage the full file set, validate individual schemas and cross-file constraints, then commit the new layout with a migration journal or equivalent recoverable transaction. An atomic rename of one file does not make a multi-file migration atomic. Recover or roll back interrupted migrations on startup; reject unsupported future versions without changing files.
 
-The new layout is not expected to work with traditional PEX. A downgrade requires restoring the legacy configuration backup or reconstructing an equivalent legacy file. Settings changed after migration may not transfer back. Do not modify permission data in this migration.
+The new layout is not expected to work with traditional PEX. A downgrade requires restoring the legacy configuration backup or reconstructing an equivalent legacy file. Settings changed after migration may not transfer back. The configuration-only migration must not modify permission data or silently switch an existing backend. A separate, explicit storage migration is available in this release.
+
+### H2 as the default permission storage
+
+<RoadmapDiagram name="h2Migration" />
+
+From 1.29.0, fresh installations use an embedded, persistent H2 database by default instead of YAML. Configuration documents remain YAML; this change concerns permission data, not settings serialization. H2 requires no external database service. Bundle a compatible driver into each applicable platform distribution, verify the Java 8 baseline for legacy Spigot, and use a file-based database, not an in-memory database. Document the exact JDBC driver/version, database path and file-format compatibility once selected.
+
+| Installation state | Required outcome |
+| --- | --- |
+| Fresh install with no existing permission data | Initialise H2 and persist the selected backend in storage.yml |
+| Existing YAML-backed install | Preserve YAML and offer an explicit YAML-to-H2 migration; never infer consent from an omitted or default legacy setting |
+| Existing H2 or other SQL-backed install | Preserve its backend, connection settings and data |
+| Failed, corrupt or inaccessible existing storage | Fail safely with diagnostics; never initialise an empty H2 database as a fallback |
+
+YAML remains a supported selectable backend. A configuration upgrade alone is not permission to convert existing data. Detect existing data and unresolved previous migration attempts before generating defaults; require an explicit decision if the source backend cannot be identified reliably. New platform distributions in 1.30.0 inherit H2 as the fresh-install default.
+
+### YAML-to-H2 migration contract
+
+Core owns a backend-to-backend migration operation, independent of the Configuration module's layout migration.
+
+1. Resolve the active source and destination, verify compatibility and available disk space, and stop or quiesce writes for a consistent snapshot.
+2. Back up the YAML permission data and active configuration. Create an isolated destination; refuse to overwrite a populated H2 database without an explicitly supported merge policy.
+3. Import users, groups, inheritance, permission rules, metadata, worlds, default groups, ranks and timed grants/memberships with original expiry timestamps. Preserve ordering and identifiers where they influence behaviour.
+4. Validate destination records, compare effective permissions and metadata against the source, and verify that the H2 database reopens successfully.
+5. Commit the backend selection only after successful verification, using recoverable migration state to coordinate configuration and storage activation. Ensure there is exactly one active writer. Do not delete the original YAML.
+6. On failure, retain the previous active backend and report the error; interrupted migrations must be safely resumable or reversible, without duplicates.
+
+A migration to H2 changes the physical persistence backend, not the 1.x permission model. Document how to back up and restore H2 consistently. After H2 receives new mutations, the original YAML is a stale snapshot: returning to YAML requires a verified reverse export/migration or restoring the pre-migration backup and accepting loss of subsequent changes. Original PEX may not understand the selected H2 driver/database format even if the logical schema is compatible; never promise direct binary database downgrades without testing.
 
 **Packaging:** six Maven modules in one self-contained Spigot JAR: Spigot, LegacyApiAdapter, Core, PexApi, Configuration and Commands. The new Configuration module is bundled, not separately installed.
 
-**Release gate:** deterministic migration, valid cross-file configuration, failure recovery, repeated startup without duplicate migrations, backups, skipped-version upgrades, documented rollback and unchanged effective permissions. Confirm this release remains API-, command- and permission-data-compatible even though its active configuration is no longer legacy-compatible.
+**Release gate:** deterministic configuration migration, valid cross-file configuration, failure recovery, repeated startup without duplicate migrations, backups, skipped-version upgrades, documented rollback and unchanged effective permissions. Verify H2 fresh-install defaults, Java/server compatibility, persistence after restart, existing backend preservation, YAML-to-H2 parity, failure recovery and reverse-export or backup restoration guidance. Confirm this release remains API-, command- and permission-data-compatible even though its active configuration is no longer legacy-compatible.
 
 ## 1.30.0 — Platform expansion
 
@@ -226,7 +254,7 @@ Add additional platform implementations on top of common Core, Commands, Configu
 | LegacyApiAdapter | Yes | No |
 | Platform implementation | Spigot | Native implementation |
 
-Every platform ships with the multi-file configuration layout established in 1.29.0 from its first release. No new platform starts with the legacy monolithic layout or needs a subsequent split-layout migration. Every platform has its own bootstrap, lifecycle, scheduler, identity and permission integration. Document capabilities that a proxy or alternative server platform cannot faithfully represent; do not pretend world-specific operations work on a proxy without a defined context mapping. Reuse common modules at build time, not as shared in-process state across separate servers.
+Every platform ships with the multi-file configuration layout and embedded H2 fresh-install default established in 1.29.0 from its first release. No new platform starts with the legacy monolithic layout or needs a subsequent split-layout migration. Every platform has its own bootstrap, lifecycle, scheduler, identity and permission integration. Document capabilities that a proxy or alternative server platform cannot faithfully represent; do not pretend world-specific operations work on a proxy without a defined context mapping. Reuse common modules at build time, not as shared in-process state across separate servers.
 
 Each platform ships a self-contained artifact with its own runtime requirements. Shared libraries retain the baseline needed by the legacy Spigot distribution. New platform support does not imply automatic cross-server synchronisation: shared storage, cache invalidation and optional messaging require a separately tested consistency model.
 
@@ -283,21 +311,21 @@ Provide explicit migration from existing YAML, SQL and H2 data: backup/export, v
 
 ## Distribution and compatibility boundaries
 
-| Release | Server deployment | Original PEX API on Spigot | Original commands | Active configuration | Permission data |
+| Release | Server deployment | Original PEX API on Spigot | Original commands | Active configuration | Permission data / fresh-install default |
 | --- | --- | --- | --- | --- | --- |
-| 1.23.x | One monolithic JAR | Native | Preserved | Legacy | Legacy |
-| 1.24.0 | One bundled Spigot JAR | Delegated | Preserved | Legacy | Legacy |
-| 1.25.0–1.28.x | One bundled Spigot JAR | Bundled adapter | Preserved | Legacy, additive only | Legacy |
-| 1.29.0 | One bundled Spigot JAR | Bundled adapter | Preserved | Split layout | Legacy |
-| 1.30.0 | One self-contained JAR per platform | Bundled adapter on Spigot | Preserved | Split layout | Legacy |
-| 1.31.0 | Per-platform JARs; optional separate web application | Bundled adapter on Spigot | Preserved | Split layout | Legacy |
+| 1.23.x | One monolithic JAR | Native | Preserved | Legacy | Legacy / YAML |
+| 1.24.0 | One bundled Spigot JAR | Delegated | Preserved | Legacy | Legacy / YAML |
+| 1.25.0–1.28.x | One bundled Spigot JAR | Bundled adapter | Preserved | Legacy, additive only | Legacy / YAML |
+| 1.29.0 | One bundled Spigot JAR | Bundled adapter | Preserved | Split layout | Legacy model / H2 |
+| 1.30.0 | One self-contained JAR per platform | Bundled adapter on Spigot | Preserved | Split layout | Legacy model / H2 |
+| 1.31.0 | Per-platform JARs; optional separate web application | Bundled adapter on Spigot | Preserved | Split layout | Legacy model / H2 |
 | 2.0.0 | Per-platform JARs; separate adapters proposed, not decided | Adapter | Adapter if needed | Modern | New schema if adopted |
 
 These are target guarantees, not claims of tested compatibility. Separate Maven modules are not separate plugin installations. The platform split changes the distribution choices, not the number of plugin JARs required on a Spigot server. The web application is a separate deployment concern.
 
 **1.28.x is the last planned release series targeting the entire traditional PEX layout.** Until then, configuration additions must be proven compatible with original PEX; no planned migration is required to return to the original configuration format. Downgrades still require compatible runtimes, backends and fixtures and are not a guarantee that original PEX implements newer features.
 
-**1.29.0 is the first intentional divergence.** After committing the configuration split, replacing the JAR alone is no longer a supported downgrade to traditional PEX. Restore or reconstruct legacy configuration before starting the earlier plugin. API, commands and permission data remain compatible.
+**1.29.0 is the first intentional divergence.** After committing the configuration split, replacing the JAR alone is no longer a supported downgrade to traditional PEX. Restore or reconstruct legacy configuration before starting the earlier plugin. API, commands and the logical permission model remain compatible. H2 replaces YAML as the fresh-install default; existing backends are preserved unless explicitly migrated. After a YAML-to-H2 migration, downgrading may also require a verified data export or backup restoration. Driver and database-file compatibility must be tested separately.
 
 **1.30.0 is the distribution boundary, not a further Spigot compatibility break.** Each new platform starts with the modern configuration format and its native platform implementation. Spigot continues bundling the legacy adapter.
 
@@ -336,7 +364,7 @@ Documentation should be built from the same commit as the corresponding software
 | 1.26.0 | Storage backend and persistence reference |
 | 1.27.0 | Generated command, alias and permission reference |
 | 1.28.0 | Core architecture, persistence and concurrency contracts |
-| 1.29.0 | Generated configuration schema/defaults, migration history, split-layout reference and downgrade guide |
+| 1.29.0 | Generated configuration schema/defaults, migration history, split-layout reference, H2 storage and YAML-to-H2 migration/downgrade guide |
 | 1.30.0 | Compatibility reports from integration test results |
 | 1.31.0 | Editor API and security/session documentation |
 | 2.0.0 | Permission model reference, API versioning and migration guides |
