@@ -52,21 +52,39 @@ const diagrams = {
     edges: [edge([[450,116],[450,160]]),edge([[310,83],[155,83],[155,160]],'wires',165,76),edge([[155,226],[155,293],[310,293]],'uses',165,286),edge([[450,226],[450,260]],'implements',463,248)],
   },
   configuration: {
-    height: 350, title: '1.26.0 — centralise configuration and storage',
-    description: 'The independent Configuration module owns schema and migration mechanics. Core consumes typed settings and modernises persistence without changing the permission data schema.',
+    height: 350, title: '1.26.0 — configuration and storage infrastructure',
+    description: 'The independent Configuration module owns schema and migration infrastructure while preserving the original monolithic config.yml. Core consumes typed settings and modernises persistence without changing permission data.',
     groups: [jar(350)],
     nodes: [platform(),legacy(160),core(160),config(160),api(260)],
     edges: [edge([[450,116],[450,160]]),edge([[310,83],[155,83],[155,160]]),edge([[590,193],[625,193]]),edge([[155,226],[155,293],[310,293]]),edge([[450,226],[450,260]])],
   },
+  configSplit: {
+    height: 330, title: '1.29.0 — configuration layout split',
+    description: 'First intentional divergence: migrate the original config.yml into global, subsystem and platform-specific files. Existing permission data is unchanged. The Configuration module centrally controls the layout and document schemas.',
+    nodes: [
+      node('legacy',25,24,260,70,'legacy','Legacy config.yml','Original monolithic settings','Preserved through 1.28.x'),
+      node('manager',320,24,260,70,'config','Configuration module','Layout and schema registry','Recoverable migration'),
+      node('data',615,24,260,70,'core','Permission data','Existing YAML / SQL / H2','Unchanged'),
+      ...[
+        'config.yml (global)','storage.yml','engine.yml','cache.yml','logging.yml','compatibility.yml',
+        'platform/spigot.yml',
+      ].map((t,i)=>node('file'+i,25+(i%3)*295,135+Math.floor(i/3)*58,260,44,'config',t)),
+    ],
+    edges: [
+      edge([[285,59],[320,59]],'migrate',288,49),
+      edge([[450,94],[450,118],[155,118],[155,135]]),
+      edge([[450,118],[450,135]]),edge([[450,118],[745,118],[745,135]]),
+    ],
+  },
   migration: {
     height: 290, title: 'Configuration migration lifecycle',
-    description: 'Read and detect the schema, reject future or unsupported input, preserve a backup, apply ordered migrations in memory, validate and atomically replace the file. A failed migration does not replace the original.',
+    description: 'Detect the legacy layout, reject unsupported input, preserve a backup, stage the complete file set, validate individual schemas and cross-file constraints, then commit using a recoverable migration journal. Failed or interrupted migrations preserve or restore the original.',
     nodes: [
       node('read',25,28,245,64,'config','Read and detect','Legacy or versioned settings'),
       node('backup',327,28,245,64,'config','Back up original','Check supported schema'),
-      node('migrate',629,28,245,64,'config','Migrate in memory','v0 to v1 to vN'),
+      node('migrate',629,28,245,64,'config','Stage new file set','Ordered schema migrations'),
       node('validate',629,150,245,64,'config','Validate result','Schema and semantic rules'),
-      node('save',327,150,245,64,'core','Commit safely','Atomic replace / recovery'),
+      node('save',327,150,245,64,'core','Commit safely','Journal / recovery'),
       node('failure',25,150,245,64,'legacy','Abort with diagnostics','Original remains intact'),
     ],
     edges: [
@@ -118,8 +136,8 @@ const diagrams = {
     edges: [edge([[155,16],[155,5],[745,5],[745,16]]),edge([[580,48],[615,48]]),edge([[745,126],[745,80]],'implements',758,108),edge([[450,279],[450,296]])],
   },
   platforms: {
-    height: 292, title: '1.29.0 — independent platform distributions',
-    description: 'Each platform artifact embeds its own copy of shared Commands, Core, Configuration and PexApi. Only Spigot includes the legacy Bukkit API adapter. Additional platform selection is proposed.',
+    height: 292, title: '1.30.0 — independent platform distributions',
+    description: 'Each platform artifact embeds its own copy of shared Commands, Core, Configuration and PexApi and starts with the split configuration layout. Only Spigot includes the legacy Bukkit API adapter. Additional platform selection is proposed.',
     groups: [
       group(12,12,280,268,'Spigot JAR'),
       group(310,12,280,268,'Velocity JAR (candidate)'),
@@ -138,7 +156,7 @@ const diagrams = {
     ],
   },
   editors: {
-    height: 380, title: '1.30.0 — management interfaces',
+    height: 380, title: '1.31.0 — management interfaces',
     description: 'Web and inventory interfaces use shared editing operations and authorised change sets; commands and legacy API keep using the same PexApi and Core. No editor writes storage directly.',
     nodes: [
       node('browser',25,15,260,60,'editor','Browser application','Temporary editing session'),
