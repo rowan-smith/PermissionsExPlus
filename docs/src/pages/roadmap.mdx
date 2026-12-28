@@ -19,10 +19,10 @@ This roadmap describes proposed release scopes and acceptance criteria, not ship
 | 1.23.x | Maintain and establish the compatibility baseline | Existing monolith |
 | 1.24.0 | API and implementation decoupling | Spigot, Core, PexApi |
 | 1.25.0 | Legacy API isolation | LegacyApiAdapter |
-| 1.26.0 | Configuration and storage infrastructure (legacy layout retained) | Configuration |
+| 1.26.0 | Storage infrastructure modernisation (legacy configuration retained) | None |
 | 1.27.0 | Command infrastructure modernisation | Commands |
 | 1.28.0 | Core infrastructure modernisation | None |
-| 1.29.0 | Configuration layout overhaul — first intentional divergence | None |
+| 1.29.0 | Complete configuration overhaul — first intentional divergence | Configuration |
 | 1.30.0 | Additional platforms | Platform-specific distributions |
 | 1.31.0 | Web and in-game permission editors | EditorCommon, WebEditor, SpigotGui |
 | 2.0.0 | Next-generation permission model | As required; explicit compatibility strategy |
@@ -33,7 +33,7 @@ This roadmap describes proposed release scopes and acceptance criteria, not ship
 - Preserve the original PermissionsEx public binary and behavioural contracts on Spigot throughout 1.x, including plugin identity, class names, method descriptors, constructors, inheritance, public/protected members, events and permission semantics.
 - Preserve existing command syntax, aliases, permission nodes, console access, and existing permission data throughout 1.x. Improvements must not silently change effective permissions.
 - Through 1.28.x, preserve the original monolithic configuration file, existing keys, value types, meanings, backend identifiers and defaults. Additional keys may be introduced only if the original PEX version can still load and use the file; verify this against the original implementation rather than assuming unknown keys are ignored. Never remove, rename or relocate legacy settings before 1.29.0.
-- 1.29.0 is the first intentional configuration-format divergence. Split configuration before the multi-platform distribution release in 1.30.0. Legacy permission data, API and command compatibility remain separate guarantees.
+- 1.29.0 is the first intentional configuration-format divergence. Introduce the Configuration module, typed schemas, versioning, migration infrastructure and split layout together, before the multi-platform distribution release in 1.30.0. No standalone Configuration module or configuration migration framework is introduced earlier. Legacy permission data, API and command compatibility remain separate guarantees.
 - Maintain a platform-independent public API, one authoritative engine per plugin instance, and a single persistence path. Adapters translate, rather than maintaining separate authoritative state.
 - Ship a self-contained plugin JAR for each supported platform; administrators do not install shared internal Maven modules independently.
 - No release dates or additional platforms are committed until implementation and validation are complete.
@@ -92,37 +92,21 @@ Extract the original API facade into LegacyApiAdapter (also referred to as Permi
 
 **Release gate:** adapter and Spigot implementation are isolated without cycles, both APIs observe the same engine, and regression and binary compatibility checks pass.
 
-## 1.26.0 — Configuration and storage infrastructure
+## 1.26.0 — Storage infrastructure modernisation
 
-<RoadmapDiagram name="configuration" />
+<RoadmapDiagram name="storage" />
 
-Introduce a dedicated, platform-independent Configuration module to own defaults, serialisation, typed models, validation, diagnostics and the infrastructure for future schema migrations. Core and platform code consume typed settings; the existing monolithic config.yml remains the active on-disk format.
-
-### Compatibility-first configuration contract
-
-| Concern | Specification |
-| --- | --- |
-| Maven version | Released with the plugin reactor |
-| On-disk format | Original config.yml, same location and existing schema |
-| Existing settings | Preserve keys, types, values, defaults and semantics |
-| Additional settings | Optional, additive and demonstrably readable by original PEX |
-| Schema and migration machinery | Prepare internally; do not require a new on-disk layout or schema marker |
-| Validation and reload | Stage changes; keep the prior working configuration on failure |
-| Secrets | Never expose credentials in logs, generated examples or diagnostics |
-
-Do not rewrite the configuration into a new format, introduce required new keys, or change backend names. Preserve unknown settings when saving; verify that a file saved by PermissionsExPlus still loads in a supported original PEX reference installation with equivalent legacy behaviour. Original PEX need not implement new optional features. A version marker is optional only if proven harmless to original PEX.
-
-Configuration tests must exercise both the old reader and the new implementation against shared fixtures, including round trips, defaults, reload and optional keys. Keep the migration engine ready for the intentional layout change in 1.29.0.
+Modernise persistence inside Core without introducing a separate Configuration module or rewriting the configuration system. The existing config.yml, configuration implementation and permission data remain compatible with original PEX. Only minimal internal adaptation needed to consume the existing settings is in scope.
 
 ### Storage contract
 
 Core owns persistence and permission data migration, separately from configuration migration. Introduce a storage SPI and resource lifecycle, modern connection pooling where supported by the Java baseline, bounded asynchronous I/O where appropriate, transactions for supported backends, predictable shutdown and actionable failures.
 
-Preserve existing YAML, SQL and H2 data formats and semantics during 1.x. Do not silently convert permission data or switch backends on error. Test backend read/write parity, failed writes, reload and shutdown, restart recovery and skipped-version configuration upgrades. New backend dependencies must not break legacy Java/server support.
+Preserve existing YAML, SQL and H2 data formats and semantics during 1.x. Do not silently convert permission data or switch backends on error. Test backend read/write parity, failed writes, reload and shutdown, restart recovery and legacy configuration round trips. New backend dependencies must not break legacy Java/server support.
 
-**Packaging:** five Maven modules in one Spigot JAR.
+**Packaging:** four Maven modules in one Spigot JAR (unchanged from 1.25.0).
 
-**Release gate:** the original PEX configuration and permission data remain usable without conversion, including after a PermissionsExPlus save. Invalid input is diagnosed without overwriting the source. Generate configuration reference documentation from the schema metadata; no split-layout migration is activated yet.
+**Release gate:** backend parity, safe failure and shutdown, and original PEX configuration and permission data remain usable without conversion. Defer configuration schemas, typed configuration framework, layout changes and migration machinery to 1.29.0.
 
 ## 1.27.0 — Command infrastructure modernisation
 
@@ -142,7 +126,7 @@ Define each command's syntax, aliases, description, permission requirements, typ
 
 A LegacyCommandAdapter (PermissionsExCommandAdapter) is not necessary merely because the syntax is old. If 2.0 needs incompatible grammar or semantics, introduce a translation adapter for the original PEX command contract rather than maintaining two permission engines.
 
-**Packaging:** six Maven modules in one Spigot JAR.
+**Packaging:** five Maven modules in one Spigot JAR.
 
 **Release gate:** fixtures exercise legacy command parsing, output, authorisation, console and player execution and persisted results; generated help and command/permission reference agree with the registry; no platform dependency leaks into Commands.
 
@@ -169,11 +153,29 @@ Make mutation, persistence and cache invalidation semantics explicit. Define wha
 
 **Release gate:** differential tests against legacy fixtures, concurrent mutation and reload tests, expiry and invalidation tests, backend fault injection and representative performance measurements. Document thread and storage contracts.
 
-## 1.29.0 — Configuration layout overhaul (first intentional divergence)
+## 1.29.0 — Complete configuration overhaul (first intentional divergence)
 
 <RoadmapDiagram name="configSplit" />
 
-After Core and command modernisation, activate the migration infrastructure introduced in 1.26.0 and replace the traditional monolithic config.yml with a set of responsibility-specific configuration files. This release deliberately comes immediately before the first multi-platform distributions so every new platform starts with the modern configuration structure.
+After Core and command modernisation, introduce the complete, platform-independent Configuration module in one release: typed settings, defaults, serialization, schema and layout versioning, validation, migration registry, backups, diagnostics and the new multi-file configuration format. Replace the traditional monolithic config.yml with responsibility-specific documents. This release deliberately comes immediately before the first multi-platform distributions so every new platform starts with the modern configuration structure.
+
+<RoadmapDiagram name="configuration" />
+
+### Module contract
+
+| Concern | Specification |
+| --- | --- |
+| Maven version | Released with the plugin reactor |
+| Configuration ownership | Platform-independent module; Core and platform implementations consume validated typed settings |
+| Schema and layout | Independent layout version and per-document schema versions |
+| Defaults and serialization | Central definitions, deterministic parsing and writing |
+| Migration registry | Ordered, deterministic, incremental migrations; support legacy unversioned input |
+| Platform settings | Typed extension schemas; shared lifecycle and migration logic |
+| Validation and reload | Validate all settings before activation; retain prior working configuration on failure |
+| Backup and recovery | Preserve the original files; recover interrupted multi-file migrations |
+| Secrets | Never expose credentials in logs, generated examples or diagnostics |
+
+The module owns the whole configuration lifecycle; storage and permission data remain owned by Core. Neither Commands nor PexApi should depend on a configuration file format. No preparatory configuration framework is required in the preceding releases.
 
 ### Proposed layout
 
@@ -205,7 +207,7 @@ Detect the known legacy layout and automatically migrate supported 1.x configura
 
 The new layout is not expected to work with traditional PEX. A downgrade requires restoring the legacy configuration backup or reconstructing an equivalent legacy file. Settings changed after migration may not transfer back. Do not modify permission data in this migration.
 
-**Packaging:** unchanged — one self-contained Spigot JAR with the bundled LegacyApiAdapter, Core, PexApi, Configuration and Commands.
+**Packaging:** six Maven modules in one self-contained Spigot JAR: Spigot, LegacyApiAdapter, Core, PexApi, Configuration and Commands. The new Configuration module is bundled, not separately installed.
 
 **Release gate:** deterministic migration, valid cross-file configuration, failure recovery, repeated startup without duplicate migrations, backups, skipped-version upgrades, documented rollback and unchanged effective permissions. Confirm this release remains API-, command- and permission-data-compatible even though its active configuration is no longer legacy-compatible.
 
@@ -331,10 +333,10 @@ Documentation should be built from the same commit as the corresponding software
 | 1.23.x | Unversioned roadmap and automatic site publishing |
 | 1.24.0 | Standalone PexApi Javadoc |
 | 1.25.0 | Separate legacy API Javadoc |
-| 1.26.0 | Generated configuration schema/defaults and migration history |
+| 1.26.0 | Storage backend and persistence reference |
 | 1.27.0 | Generated command, alias and permission reference |
 | 1.28.0 | Core architecture, persistence and concurrency contracts |
-| 1.29.0 | Split-configuration reference, migration and downgrade guide |
+| 1.29.0 | Generated configuration schema/defaults, migration history, split-layout reference and downgrade guide |
 | 1.30.0 | Compatibility reports from integration test results |
 | 1.31.0 | Editor API and security/session documentation |
 | 2.0.0 | Permission model reference, API versioning and migration guides |
@@ -356,4 +358,4 @@ This page is the first roadmap deliverable. Code generation, deployment automati
 
 Each milestone should be independently reviewable and releasable. Keep migration and compatibility tests with the change that introduces them, forward-port relevant fixes into the overhaul work, and update this page as design decisions become concrete.
 
-**1.24–1.28 modernise the architecture while preserving the traditional PEX layout. 1.29 deliberately changes configuration. 1.30–1.31 expand capabilities. 2.0 modernises the permission model.**
+**1.24–1.28 modernise the architecture while preserving the traditional PEX layout. 1.29 delivers the complete configuration overhaul in one release. 1.30–1.31 expand capabilities. 2.0 modernises the permission model.**
