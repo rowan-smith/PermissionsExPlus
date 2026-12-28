@@ -148,6 +148,24 @@ Validate the configured mode before registration. Reject invalid values with act
 
 Both adapters invoke the same permission operations through PexApi. For example, the existing command `/pex user Steve group add Admin` remains unchanged in legacy mode; a modern command may invoke the same group-membership operation with a new grammar. Switching modes does not migrate, duplicate or reset permission data.
 
+### Command style adoption metrics (bStats)
+
+Starting in 1.27.0, add a bStats SimplePie custom chart to the existing plugin metrics integration so adoption of the optional modern command architecture can be measured.
+
+| Chart property | Contract |
+| --- | --- |
+| Chart ID | `command_style` |
+| Display name | Command Style |
+| Values | `legacy` or `modern` (stable lowercase identifiers) |
+| Source | Successfully registered, active command adapter, not the raw configuration value |
+| Reporting scope | One categorical value per reporting plugin/server instance through the existing bStats lifecycle |
+
+An installation with no command-mode setting reports `legacy` after successful default registration. An installation that explicitly selects and successfully activates the modern adapter reports `modern`. A pending restart or failed registration must not be counted as adoption of a different adapter; omit the chart sample if no adapter is active. Preserve existing bStats opt-out settings and do not submit command text, arguments, player identities, permission data or other additional identifiers. Register the chart once through platform bootstrap, not separately from each adapter. The reporting supplier should read thread-safe runtime state without accessing server APIs or configuration files from the metrics thread.
+
+Keep the chart ID and values unchanged when configuration migrates in 1.29.0 and when adding supported platform metrics integrations in 1.30.0. Use the appropriate platform's existing bStats integration and service ID; do not double-report an instance. The bStats dashboard must have the matching custom chart configured before release.
+
+Track modern adoption as modern reports divided by all valid legacy and modern reports. This represents reporting server instances, not unique administrators, individual players, or all installations; versions before 1.27.0 and installations that opt out are not part of the chart's denominator. Adoption informs prioritisation and usability work, not automatic deprecation of legacy mode.
+
 ### Feature parity and evolution of legacy commands
 
 Legacy is a first-class, actively maintained command architecture, not a frozen compatibility snapshot. Preserve existing invocations and their meaning, but extend the legacy command tree whenever PermissionsExPlus adds command-addressable functionality. Administrators must not have to select modern mode to use a new permission-model or management capability.
@@ -177,7 +195,7 @@ Maintain separate reference pages for legacy and modern commands. Preserve legac
 
 **Packaging:** six Maven modules in one Spigot JAR: Spigot, LegacyApiAdapter, Core, PexApi, LegacyCommandAdapter and ModernCommandAdapter.
 
-**Release gate:** legacy mode is the default on fresh installs and upgrades without the new key; unchanged legacy command fixtures pass; modern mode is independently tested; only the selected adapter owns /pex and aliases; invalid modes fail safely; restart-based switching preserves data and permissions; original PEX reads the additive configuration; both adapters use one Core. Verify the capability inventory and parity tests for both adapters, including additive legacy commands and complex argument handling without collisions. Record exact legacy extensions and modern grammar as separate design decisions.
+**Release gate:** legacy mode is the default on fresh installs and upgrades without the new key; unchanged legacy command fixtures pass; modern mode is independently tested; only the selected adapter owns /pex and aliases; invalid modes fail safely; restart-based switching preserves data and permissions; original PEX reads the additive configuration; both adapters use one Core. Verify the capability inventory and parity tests for both adapters, including additive legacy commands and complex argument handling without collisions. Verify bStats chart registration, both active-mode values, missing configuration, pending restart, failed activation and metrics opt-out; confirm the matching dashboard chart is configured. Record exact legacy extensions and modern grammar as separate design decisions.
 
 ## 1.28.0 — Core infrastructure modernisation
 
