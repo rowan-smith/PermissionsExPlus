@@ -29,7 +29,7 @@ const commandArchitecture = (withConfig = false) => ({
   nodes: [
     node('spigot',310,42,280,66,'platform','Spigot','Select and register one mode'),
     node('legacyApi',25,145,260,66,'legacy','LegacyApiAdapter','Original Java API'),
-    node('legacyCmd',320,145,260,66,'legacy','LegacyCommandAdapter','Original architecture · default'),
+    node('legacyCmd',320,145,260,66,'legacy','LegacyCommandAdapter','Evolving PEX architecture · default'),
     node('modernCmd',615,145,260,66,'command','ModernCommandAdapter','New architecture · opt-in'),
     node('core',25,250,260,66,'core','Core','One engine and persistence path'),
     node('api',320,320,260,58,'api','PexApi','Shared permission operations'),
@@ -157,7 +157,7 @@ const diagrams = {
     description: 'The original PEX parser and dispatch remain independent of the modern registry. Only the selected adapter registers /pex. Both enforce authorisation and call the same public permission operations; switching modes does not alter permission data.',
     nodes: [
       node('config',320,15,260,54,'config','Command mode','legacy (default) or modern'),
-      node('legacy',25,98,400,72,'legacy','LegacyCommandAdapter','Original parser, dispatch and handlers','/pex user Steve group add Admin'),
+      node('legacy',25,98,400,72,'legacy','LegacyCommandAdapter','Original parser and additive extensions','/pex user Steve group add Admin'),
       node('modern',475,98,400,72,'command','ModernCommandAdapter','Independent registry and typed arguments','New grammar; explicit opt-in'),
       node('api',320,205,260,56,'api','PexApi','Shared authorised operations'),
       node('core',320,283,260,48,'core','Core','One engine, cache and storage'),
@@ -168,6 +168,24 @@ const diagrams = {
       edge([[225,170],[225,233],[320,233]]),
       edge([[675,170],[675,233],[580,233]]),
       edge([[450,283],[450,261]],'implements',463,275),
+    ],
+  },
+  commandParity: {
+    height: 344, title: 'Feature parity — both command architectures evolve',
+    description: 'New command-addressable capabilities are delivered through both independent command architectures. Legacy gains additive PEX-style branches without breaking existing syntax. Both invoke common typed operations, with equivalent authorisation and validation, against one engine.',
+    nodes: [
+      node('feature',270,15,360,55,'neutral','New administrative capability','Contexts, diagnostics, migration, editors'),
+      node('legacy',25,105,400,72,'legacy','LegacyCommandAdapter','Existing commands remain unchanged','Add new PEX-style branches and arguments'),
+      node('modern',475,105,400,72,'command','ModernCommandAdapter','Independent modern grammar','Expose equivalent functionality'),
+      node('operations',235,210,430,65,'api','Shared typed operations','PexApi / narrow management service contracts','Equivalent validation and authorisation'),
+      node('engine',320,293,260,42,'core','One authoritative Core'),
+    ],
+    edges: [
+      edge([[450,70],[450,87],[225,87],[225,105]]),
+      edge([[450,87],[675,87],[675,105]]),
+      edge([[225,177],[225,190],[350,190],[350,210]]),
+      edge([[675,177],[675,190],[550,190],[550,210]]),
+      edge([[450,275],[450,293]]),
     ],
   },
   modernCore: {
