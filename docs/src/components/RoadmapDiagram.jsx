@@ -23,7 +23,32 @@ const core = (y, modern = false) => node('core', 310, y, 280, 66, 'core', modern
 const api = (y) => node('api', 310, y, 280, 66, 'api', 'PexApi', 'Stable public contracts');
 const legacy = (y) => node('legacy', 35, y, 240, 66, 'legacy', 'LegacyApiAdapter', 'Original PEX API facade');
 const config = (y) => node('config', 625, y, 240, 66, 'config', 'Configuration', 'Schemas, validation, migrations');
-const commands = (y) => node('commands', 625, y, 240, 66, 'command', 'Commands', 'Legacy grammar; modern handlers');
+const commandArchitecture = (withConfig = false) => ({
+  height: 400,
+  groups: [jar(400)],
+  nodes: [
+    node('spigot',310,42,280,66,'platform','Spigot','Select and register one mode'),
+    node('legacyApi',25,145,260,66,'legacy','LegacyApiAdapter','Original Java API'),
+    node('legacyCmd',320,145,260,66,'legacy','LegacyCommandAdapter','Original architecture · default'),
+    node('modernCmd',615,145,260,66,'command','ModernCommandAdapter','New architecture · opt-in'),
+    node('core',25,250,260,66,'core','Core','One engine and persistence path'),
+    node('api',320,320,260,58,'api','PexApi','Shared permission operations'),
+    ...(withConfig
+      ? [node('config',615,250,260,66,'config','Configuration','Schemas and command mode')]
+      : [node('settings',615,250,260,66,'neutral','Legacy config.yml','Additive command-mode setting')]),
+  ],
+  edges: [
+    edge([[310,75],[155,75],[155,145]]),
+    edge([[450,108],[450,145]],'legacy',460,132),
+    edge([[590,75],[745,75],[745,145]],'modern',755,132),
+    edge([[590,60],[888,60],[888,283],[875,283]]),
+    edge([[155,211],[155,227],[300,227],[300,349],[320,349]]),
+    edge([[450,211],[450,320]]),
+    edge([[745,211],[745,227],[600,227],[600,349],[580,349]]),
+    edge([[155,316],[155,365],[320,365]],'implements',175,357),
+    ...(withConfig ? [edge([[285,283],[298,283],[298,307],[605,307],[605,283],[615,283]])] : []),
+  ],
+});
 const diagrams = {
   baseline: {
     height: 280, title: '1.23.x — monolithic plugin',
@@ -59,16 +84,9 @@ const diagrams = {
     edges: [edge([[450,116],[450,160]]),edge([[310,83],[155,83],[155,160]]),edge([[590,193],[625,193]]),edge([[155,226],[155,293],[310,293]]),edge([[450,226],[450,260]])],
   },
   configuration: {
-    height: 432, title: '1.29.0 — complete configuration overhaul',
-    description: 'The new Configuration module owns typed settings, schemas, versioning and migrations. All six Maven modules remain bundled in one Spigot JAR; the active configuration format changes and embedded H2 becomes the fresh-install default. The logical permission model is unchanged.',
-    groups: [jar(432)],
-    nodes: [platform(),legacy(160),core(160,true),commands(160),config(260),api(350)],
-    edges: [
-      edge([[450,116],[450,160]]),edge([[310,83],[155,83],[155,160]]),edge([[590,83],[745,83],[745,160]]),
-      edge([[155,226],[155,383],[310,383]]),edge([[450,226],[450,350]],'implements',463,337),
-      edge([[745,226],[745,242],[610,242],[610,383],[590,383]]),
-      edge([[590,193],[600,193],[600,293],[625,293]]),
-    ],
+    ...commandArchitecture(true),
+    title: '1.29.0 — complete configuration overhaul',
+    description: 'Seven modules remain in one Spigot JAR. Configuration owns typed settings, migrations and command-mode selection; both command adapters stay bundled with legacy as the default. Embedded H2 is the fresh-install default.',
   },
   configSplit: {
     height: 330, title: '1.29.0 — configuration layout split',
@@ -79,7 +97,7 @@ const diagrams = {
       node('data',615,24,260,70,'core','Permission data','Existing YAML / SQL / H2','Unchanged'),
       ...[
         'config.yml (global)','storage.yml','engine.yml','cache.yml','logging.yml','compatibility.yml',
-        'platform/spigot.yml',
+        'commands.yml','platform/spigot.yml',
       ].map((t,i)=>node('file'+i,25+(i%3)*295,135+Math.floor(i/3)*58,260,44,'config',t)),
     ],
     edges: [
@@ -130,36 +148,35 @@ const diagrams = {
     ],
   },
   commands: {
-    height: 350, title: '1.27.0 — shared command infrastructure',
-    description: 'Spigot registers commands and wires Core and compatibility facades. Commands and LegacyApiAdapter consume PexApi. The original configuration implementation and file layout remain unchanged.',
-    groups: [jar(350)],
-    nodes: [platform(),legacy(160),core(160),commands(160),api(260)],
-    edges: [
-      edge([[450,116],[450,160]]),edge([[310,83],[155,83],[155,160]]),edge([[590,83],[745,83],[745,160]]),
-      edge([[155,226],[155,293],[310,293]]),edge([[450,226],[450,260]],'implements',463,248),
-      edge([[745,226],[745,293],[590,293]]),
-    ],
+    ...commandArchitecture(),
+    title: '1.27.0 — two bundled command adapters',
+    description: 'Spigot selects the original PEX command architecture by default or the independent modern adapter on opt-in. Both consume PexApi and are bundled with Core and LegacyApiAdapter in one JAR. The original config.yml stays in place.',
   },
   commandFlow: {
-    height: 220, title: 'One grammar, one execution path',
-    description: 'Legacy command syntax is parsed, authorised and validated before invoking the public API and Core. Help and completion derive from the same command metadata.',
+    height: 340, title: 'Two command architectures, one permission engine',
+    description: 'The original PEX parser and dispatch remain independent of the modern registry. Only the selected adapter registers /pex. Both enforce authorisation and call the same public permission operations; switching modes does not alter permission data.',
     nodes: [
-      node('input',22,23,260,63,'platform','/pex user Steve group add Admin','Player or console'),
-      node('parser',320,23,260,63,'command','Command registry and parser','Arguments, aliases and metadata'),
-      node('auth',618,23,260,63,'command','Authorise and validate','Sender, target and scope'),
-      node('help',22,140,260,63,'command','Help and tab completion','Generated from metadata'),
-      node('handler',320,140,260,63,'api','Shared operation via PexApi','Add user to group'),
-      node('core',618,140,260,63,'core','Core','Persist, invalidate, notify'),
+      node('config',320,15,260,54,'config','Command mode','legacy (default) or modern'),
+      node('legacy',25,98,400,72,'legacy','LegacyCommandAdapter','Original parser, dispatch and handlers','/pex user Steve group add Admin'),
+      node('modern',475,98,400,72,'command','ModernCommandAdapter','Independent registry and typed arguments','New grammar; explicit opt-in'),
+      node('api',320,205,260,56,'api','PexApi','Shared authorised operations'),
+      node('core',320,283,260,48,'core','Core','One engine, cache and storage'),
     ],
-    edges: [edge([[282,54],[320,54]]),edge([[580,54],[618,54]]),edge([[748,86],[748,111],[450,111],[450,140]]),edge([[320,70],[300,70],[300,171],[282,171]]),edge([[580,171],[618,171]])],
+    edges: [
+      edge([[450,69],[450,82],[225,82],[225,98]],'default',235,77),
+      edge([[450,82],[675,82],[675,98]],'opt in',685,77),
+      edge([[225,170],[225,233],[320,233]]),
+      edge([[675,170],[675,233],[580,233]]),
+      edge([[450,283],[450,261]],'implements',463,275),
+    ],
   },
   modernCore: {
     height: 365, title: '1.28.0 — modern Core internals',
-    description: 'Legacy and command facades keep consuming PexApi. Core implements it using specialised managers, a resolver, cache, persistence, events and concurrency services. The original configuration implementation and config.yml remain in place; the dedicated Configuration module arrives in 1.29.0.',
+    description: 'Legacy API and both command adapters keep consuming PexApi. Core implements it using specialised managers, a resolver, cache, persistence, events and concurrency services. The original configuration implementation and config.yml remain in place; the dedicated Configuration module arrives in 1.29.0.',
     groups: [group(12,126,876,153,'Core internals — platform independent')],
     nodes: [
       node('legacy',25,16,260,64,'legacy','LegacyApiAdapter','Compatibility facade'),
-      node('cmd',320,16,260,64,'command','Commands','Existing syntax'),
+      node('cmd',320,16,260,64,'command','Both command adapters','Legacy default · modern opt-in'),
       node('api',615,16,260,64,'api','PexApi','Public contract'),
       ...[
         'User / group managers','Permission resolver','Cache and invalidation',
@@ -171,7 +188,7 @@ const diagrams = {
   },
   platforms: {
     height: 292, title: '1.30.0 — independent platform distributions',
-    description: 'Each platform artifact embeds its own copy of shared Commands, Core, Configuration and PexApi and starts with the split configuration layout and H2 fresh-install default. Only Spigot includes the legacy Bukkit API adapter. Additional platform selection is proposed.',
+    description: 'Each platform bundles Core, Configuration, PexApi and the modern command adapter; target both command adapters with legacy mode by default wherever native legacy bindings are verified. Only Spigot includes the legacy Bukkit Java API adapter. Each starts with the modern configuration and H2 fresh-install default.',
     groups: [
       group(12,12,280,268,'Spigot JAR'),
       group(310,12,280,268,'Velocity JAR (candidate)'),
@@ -181,7 +198,7 @@ const diagrams = {
       ...[25,323,621].flatMap((x,i)=>[
         node('p'+i,x,45,254,46,'platform',['Spigot','Velocity','BungeeCord / Sponge'][i]),
         ...(i===0?[node('l',x,100,254,44,'legacy','LegacyApiAdapter')]:[]),
-        node('common'+i,x,154,254,106,'core','Common modules','Commands and Core','Configuration and PexApi'),
+        node('common'+i,x,154,254,106,'core','Common modules','Core, Configuration, PexApi','ModernCommandAdapter','Legacy commands if verified'),
       ]),
     ],
     edges: [
@@ -195,7 +212,7 @@ const diagrams = {
     nodes: [
       node('browser',25,15,260,60,'editor','Browser application','Temporary editing session'),
       node('gui',320,15,260,60,'editor','In-game GUI','Spigot inventory interface'),
-      node('cmd',615,15,260,60,'command','Commands','Existing PEX syntax'),
+      node('cmd',615,15,260,60,'command','Both command adapters','Legacy default · modern opt-in'),
       node('web',25,105,260,60,'editor','WebEditor bridge','Session and transport'),
       node('edit',320,105,260,60,'editor','EditorCommon','Change sets and validation'),
       node('legacy',615,105,260,60,'legacy','LegacyApiAdapter','Spigot only'),
@@ -212,8 +229,8 @@ const diagrams = {
     description: 'Platform, command, editor and compatibility surfaces consume stable public contracts. A new API generation may be additive or explicitly versioned. Core implements contextual resolution, immutable snapshots and modifiers. Legacy behavior is translated by adapters.',
     nodes: [
       node('platform',25,18,260,60,'platform','Platform implementations','Spigot and selected platforms'),
-      node('commands',320,18,260,60,'command','Commands and editors','Management interfaces'),
-      node('legacy',615,18,260,60,'legacy','Compatibility adapters','Legacy API; command adapter if needed'),
+      node('commands',320,18,260,60,'command','Both command adapters + editors','Legacy default · modern opt-in'),
+      node('legacy',615,18,260,60,'legacy','Legacy API adapter','Packaging decision remains open'),
       node('api',200,127,500,70,'api','PexApi — stable contracts / new generation','Contextual nodes, snapshots, modifiers','Explicit API compatibility strategy'),
       node('core',200,244,500,72,'core','Next-generation Core','Context resolution, entity lifecycle, cache','Storage, events and synchronisation'),
       node('config',25,342,400,48,'config','Configuration migrations'),
